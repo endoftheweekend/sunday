@@ -64,9 +64,7 @@ type SecretSpec struct {
 | ID | Group | Input | Validator | Web-Rotatable |
 | :--- | :--- | :--- | :--- | :--- |
 | `openrouter_key` | OpenRouter | `password` | `openrouter_key` (format + live `GET /key` probe) | **Yes** |
-| `github_app_id` | GitHub App | `text` | `digits` | **Yes** |
-| `github_app_installation_id` | GitHub App | `text` | `digits` | **Yes** |
-| `github_app_private_key` | GitHub App | `textarea` | `rsa_pem` (PKCS#1 or PKCS#8 RSA parse) | **Yes** |
+| `github_pat` | GitHub | `password` | `github_pat` (format + live `GET /user` probe) | **Yes** |
 | `kernel_to_sentinel_token` | Internal | — | — | **No** (host-only; must coordinate with `kernel`) |
 | `admin_totp_secret` | Admin Auth | — | — | **No** (host-only; cannot rotate using itself) |
 
@@ -89,7 +87,7 @@ secrets:
 4. Includes it in the response error scrubber (and keeps the prior 2 rotated values briefly for in-flight requests).
 5. Logs rotation metadata (never secret bytes) to `audit.jsonl`.
 
-Note: **GitHub App group rotation** also supports a single bundled submit (`POST /admin/secrets/group/github-app`) so `app_id`, `installation_id`, and `private_key` can be swapped together atomically and verified by minting a fresh installation token before committing!
+*(During implementation, `sentinel`'s GitHub auth migrates from `GitHubAppTokenMinter` to a `StaticPATSource` reading `github_pat` from `SecretStore`, keeping the same `GitHubTokenSource` interface.)*
 
 ---
 
@@ -101,10 +99,10 @@ Note: **GitHub App group rotation** also supports a single bundled submit (`POST
 - **Load precedence:** `/run/secrets-rw/<filename>` overrides `/run/secrets/<filename>`; both enforce `mode & 0o077 == 0` when `enforce_secret_perms: true`.
 - **Atomic swap sequence:**
   1. Verify rate limit, lockout state, CSRF token, and step-up TOTP (`admin_totp_secret`).
-  2. Run format validation + optional live probe (`openrouter_key` → `GET <openrouter_base_url>/key`; GitHub App → parse RSA PEM + mint token). On failure, return `400` and leave current secret untouched.
+  2. Run format validation + optional live probe (`openrouter_key` → `GET <openrouter_base_url>/key`; `github_pat` → `GET <github_api_base_url>/user` with `Bearer`). On failure, return `400` and leave current secret untouched.
   3. Write to temp file in `/run/secrets-rw/` with mode `0400`, `fsync`, `os.Rename` over target, `fsync` parent dir.
   4. Persist metadata sidecar `/run/secrets-rw/.meta.json` (`0600`) with `{ id, fingerprint_sha256_12, updated_at, last_status }` — zero secret bytes.
-  5. Swap active value in `SecretStore` under `sync.RWMutex` (rebuilding `GitHubAppTokenMinter` when GitHub App secrets change) and push the old value onto a bounded 2-slot scrubber ring buffer so in-flight error responses remain scrubbed.
+  5. Swap active value in `SecretStore` under `sync.RWMutex` and push the old value onto a bounded 2-slot scrubber ring buffer so in-flight error responses remain scrubbed.
   6. Append `{ ts, event: "secret_rotated", id, fingerprint, status }` to `audit.jsonl`.
 
 ---
@@ -125,15 +123,14 @@ Served directly by `sentinel` via Go `html/template` (auto-escaped):
   - Short SHA-256 fingerprint (`sha256:9f2c…a1b8`)
   - Last updated timestamp & source (`seed` | `rotated`)
   - Empty password/textarea input (`placeholder="Enter new value to rotate"`), dedicated **Rotation TOTP** input, and **Validate & Rotate** submit button.
-- **Bundled group card:** Optional "Rotate all GitHub App fields together" form so switching GitHub Apps never enters a half-rotated state.
 
 ---
 
 ## 5. Planned File Changes (Atomic Commits)
-1. **`sentinel/cmd/sentinel/secrets_store.go`**: `SecretSpec` registry, YAML loader for `secrets.yaml`, `SecretStore` (rw override over ro seed, `0400` atomic write + `fsync`, scrubber ring buffer, metadata sidecar, `RWMutex` hot reload, `on_update` hook for `GitHubAppTokenMinter`).
+1. **`sentinel/cmd/sentinel/secrets_store.go`**: `SecretSpec` registry, YAML loader for `secrets.yaml`, `SecretStore` (rw override over ro seed, `0400` atomic write + `fsync`, scrubber ring buffer, metadata sidecar, `RWMutex` hot reload), and `StaticPATSource` implementing `GitHubTokenSource`.
 2. **`sentinel/cmd/sentinel/totp.go`**: RFC 6238 SHA-1 TOTP verifier (constant-time, replay-guarded last-step tracker) + global rate limiter + escalating failure lockout.
-3. **`sentinel/cmd/sentinel/admin.go` + `admin_ui.go`**: `:8083` admin server, CSRF + `Origin` checks, strict CSP/cache headers, validators (`openrouter_key` live probe, `rsa_pem`, `digits`, `non_empty`, GitHub App bundle probe), zero-JS HTML templates, and JSONL audit events.
-4. **`sentinel/cmd/sentinel/admin_test.go`**: Tests covering write-only guarantee (secret never echoed in HTML/JSON/logs), TOTP replay rejection, tight POST rate limit & escalating lockout, invalid candidate leaving old key intact, atomic swap + scrubber retention of old key, GitHub App bundled rotation, and future custom secret rendering from config alone.
+3. **`sentinel/cmd/sentinel/admin.go` + `admin_ui.go`**: `:8083` admin server, CSRF + `Origin` checks, strict CSP/cache headers, validators (`openrouter_key` live probe, `github_pat` live probe, `digits`, `non_empty`), zero-JS HTML templates, and JSONL audit events.
+4. **`sentinel/cmd/sentinel/admin_test.go`**: Tests covering write-only guarantee (secret never echoed in HTML/JSON/logs), TOTP replay rejection, tight POST rate limit & escalating lockout, invalid candidate leaving old key intact, atomic swap + scrubber retention of old key, `github_pat` live validation + hot swap, and future custom secret rendering from config alone.
 5. **`docker-compose.yml` + `nginx/nginx.conf` + `sim/entrypoint.sh` + `sentinel/secrets.yaml.example`**:
    - Add `sentinel-admin-net` (`internal: true`) connecting only `nginx` and `sentinel`.
    - Mount `/etc/sunday/secrets/sentinel-rw:/run/secrets-rw` (`65532:65532`, `0700`) and generate `admin_totp_secret` (`0400`, `65532:65532`) in `sim/entrypoint.sh`.
