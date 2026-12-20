@@ -18,6 +18,10 @@ func main() {
 	if addr == "" {
 		addr = ":8081"
 	}
+	adminAddr := os.Getenv("SENTINEL_ADMIN_ADDR")
+	if adminAddr == "" {
+		adminAddr = ":8083"
+	}
 	cfgPath := os.Getenv("SENTINEL_CONFIG")
 	if cfgPath == "" {
 		cfgPath = "/etc/sentinel/routes.yaml"
@@ -29,20 +33,17 @@ func main() {
 		logger.Error("load config failed", "err", err)
 		os.Exit(1)
 	}
-	secrets, err := LoadSecrets(cfg)
+	if v := os.Getenv("SENTINEL_SECRETS_CONFIG"); v != "" {
+		cfg.SecretsConfigPath = v
+	}
+	specs, err := LoadSecretSpecsYAML(cfg.SecretsConfigPath)
 	if err != nil {
-		logger.Error("load secrets failed", "err", err)
+		logger.Error("load secret specs failed", "err", err)
 		os.Exit(1)
 	}
-	minter, err := NewGitHubAppTokenMinter(
-		secrets.GitHubAppID,
-		secrets.GitHubInstallationID,
-		secrets.GitHubAppPrivateKeyPEM,
-		cfg.GitHubAPIBaseURL,
-		nil,
-	)
+	store, err := NewSecretStore(cfg.SecretsDir, cfg.SecretsRWDir, cfg.EnforceSecretPerms, specs)
 	if err != nil {
-		logger.Error("init github app minter failed", "err", err)
+		logger.Error("init secret store failed", "err", err)
 		os.Exit(1)
 	}
 	audit, err := NewAuditLogger(auditPath)
@@ -52,15 +53,22 @@ func main() {
 	}
 	defer func() { _ = audit.Close() }()
 
-	s, err := NewSentinel(cfg, secrets, minter, audit, logger)
+	ghTokens := NewStaticPATSource(store)
+	s, err := NewSentinel(cfg, store, Secrets{}, ghTokens, audit, logger)
 	if err != nil {
 		logger.Error("init sentinel failed", "err", err)
 		os.Exit(1)
 	}
+	admin := NewAdminServer(cfg, store, audit, NewAdminGuard())
 
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	adminSrv := &http.Server{
+		Addr:              adminAddr,
+		Handler:           admin.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -70,7 +78,14 @@ func main() {
 	go func() {
 		logger.Info("sentinel started", "addr", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("listen failed", "err", err)
+			logger.Error("caller listen failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+	go func() {
+		logger.Info("sentinel admin started", "addr", adminAddr)
+		if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("admin listen failed", "err", err)
 			os.Exit(1)
 		}
 	}()
@@ -79,7 +94,9 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown error", "err", err)
-		os.Exit(1)
+		logger.Error("caller shutdown error", "err", err)
+	}
+	if err := adminSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("admin shutdown error", "err", err)
 	}
 }
