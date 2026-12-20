@@ -13,7 +13,7 @@ import { DeployerClient } from "./core/clients/deployer.js";
 import { loadRegistry } from "./core/registry/index.js";
 import { TurnRunner } from "./core/turns/index.js";
 import { PolicyError } from "./core/policy/index.js";
-import { MetricsService } from "./features/metrics.js";
+import { MetricsRangeError, MetricsService, parseMetricsRange } from "./features/metrics.js";
 import { InternalLLMProxy } from "./features/internal-llm.js";
 import { ModelsCatalog } from "./features/models.js";
 import {
@@ -31,6 +31,7 @@ import {
   type ChatSessionSummary,
   type PendingApprovalRow,
 } from "./ui/pages.js";
+import { renderMetricsPage } from "./ui/metrics.js";
 
 export interface KernelConfig {
   port: number;
@@ -164,7 +165,11 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
   };
   const approvalGraph = buildApprovalGraph(agentDeps);
 
-  const pruneTimer = setInterval(() => auth.pruneExpiredRevocations(), 3_600_000);
+  metrics.startSampler(30_000);
+  const pruneTimer = setInterval(() => {
+    auth.pruneExpiredRevocations();
+    metrics.pruneOldSamples();
+  }, 3_600_000);
   pruneTimer.unref();
 
   const server = http.createServer(async (req, res) => {
@@ -284,8 +289,18 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         return sendHtml(res, 200, renderChatPage({ username: user.username, sessions, activeSession, messages, approvals }));
       }
 
+      if (method === "GET" && pathname === "/metrics") {
+        return sendHtml(res, 200, renderMetricsPage({ username: user.username, registry: loadRegistry(cfg.registryPath) }));
+      }
+
       if (method === "GET" && pathname === "/api/metrics") {
-        return sendJson(res, 200, await metrics.collect());
+        const range = parseMetricsRange(parsed.searchParams, "24h");
+        return sendJson(res, 200, await metrics.collect(range));
+      }
+
+      if (method === "GET" && pathname === "/api/metrics/history") {
+        const range = parseMetricsRange(parsed.searchParams, "1h");
+        return sendJson(res, 200, metrics.collectHistory(range));
       }
 
       if (method === "GET" && pathname === "/api/models") {
@@ -470,6 +485,9 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
       if (err instanceof PolicyError) {
         return sendJson(res, err.statusCode, { error: err.message });
       }
+      if (err instanceof MetricsRangeError) {
+        return sendJson(res, 400, { error: err.message });
+      }
       return sendJson(res, 500, { error: err instanceof Error ? err.message : "internal_error" });
     }
   });
@@ -481,6 +499,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
     turns,
     async close() {
       clearInterval(pruneTimer);
+      metrics.stopSampler();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       db.close();
     },
