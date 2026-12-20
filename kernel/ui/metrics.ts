@@ -120,6 +120,11 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
         <div class="kpi-value" x-text="fmtUsd(llmTotals.cost)"></div>
         <div class="tile-meta" x-text="llmTotals.requests + ' req · ' + llmTotals.tokens + ' tokens'"></div>
       </article>
+      <article class="tile kpi-card">
+        <div class="tile-meta">Secret Events (Selected Range)</div>
+        <div class="kpi-value" x-text="secretCounts.rotations + ' rotated'"></div>
+        <div class="tile-meta" x-text="secretCounts.failures + ' failed / lockouts'"></div>
+      </article>
     </section>
 
     <div class="error-banner" x-show="snapshot?.deployer_error" x-text="'Deployer: ' + snapshot?.deployer_error" style="margin-top:0.75rem"></div>
@@ -261,6 +266,37 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
           </table>
         </div>
       </article>
+
+      <article class="tile">
+        <strong>Secret Rotation Changelog (Selected Range)</strong>
+        <div class="table-scroll">
+          <table class="metrics-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Event</th>
+                <th>Secret ID</th>
+                <th>Fingerprint</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-if="secretEvents.length === 0">
+                <tr><td colspan="5" class="tile-meta">No secret rotation or admin events in this range.</td></tr>
+              </template>
+              <template x-for="ev in secretEvents" :key="ev.event_id">
+                <tr>
+                  <td x-text="new Date(ev.ts).toLocaleString()"></td>
+                  <td><span class="badge" :class="ev.event === 'secret_rotated' ? 'badge-ok' : ''" x-text="ev.event"></span></td>
+                  <td x-text="ev.secret_id || '—'"></td>
+                  <td><code x-text="ev.fingerprint || '—'"></code></td>
+                  <td x-text="ev.status || '—'"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </article>
     </section>
   </main>
 
@@ -304,9 +340,18 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
         containerSeries: {},
         llmSeries: [],
         llmUsage: [],
+        secretEvents: [],
         bucketSec: 30,
         containerMetric: "cpu",
         llmMetric: "cost",
+        get secretCounts() {
+          let rotations = 0, failures = 0;
+          for (const ev of this.secretEvents) {
+            if (ev.event === "secret_rotated") rotations++;
+            else failures++;
+          }
+          return { rotations, failures };
+        },
         get bucketLabel() {
           return this.bucketSec >= 3600 ? (this.bucketSec / 3600) + "h buckets" : this.bucketSec >= 60 ? (this.bucketSec / 60) + "m buckets" : this.bucketSec + "s buckets";
         },
@@ -440,6 +485,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
             this.containerSeries = hist.container_series || {};
             this.llmSeries = hist.llm_series || [];
             this.llmUsage = snap.llm_usage || [];
+            this.secretEvents = hist.secret_events || [];
             this.bucketSec = hist.bucket_sec || 30;
             this.lastUpdatedAt = Date.now();
             const d = new Date(this.lastUpdatedAt);

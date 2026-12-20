@@ -60,6 +60,25 @@ test("MetricsService records samples, buckets 30d <=240 pts, filters llm_usage, 
     async getOpenRouterKey() {
       return { data: { usage: 1.25, limit_remaining: 8.75 } };
     },
+    async getSecretAudit() {
+      return [
+        {
+          event_id: "ev-1",
+          ts: "2026-12-20T11:45:00.000Z",
+          event: "secret_rotated",
+          secret_id: "openrouter_key",
+          fingerprint: "sha256:abcdef123456",
+          status: "ok",
+        },
+        {
+          event_id: "ev-2",
+          ts: "2026-12-18T00:00:00.000Z",
+          event: "secret_admin_lockout",
+          secret_id: "openrouter_key",
+          status: "locked",
+        },
+      ];
+    },
   } as unknown as SentinelClient;
 
   const svc = new MetricsService({
@@ -93,12 +112,16 @@ test("MetricsService records samples, buckets 30d <=240 pts, filters llm_usage, 
     container_series: Record<string, unknown[]>;
     llm_series: Array<{ requests: number; cost_usd: number }>;
     openrouter_series: unknown[];
+    secret_events: Array<{ event_id: string; secret_id: string }>;
   };
   assert.equal(hist.host_series.length, 2);
   assert.equal(hist.container_series["metrics"]?.length, 2);
   assert.equal(hist.llm_series.length, 1);
   assert.equal(hist.llm_series[0]!.requests, 1);
   assert.equal(hist.openrouter_series.length, 2);
+  assert.equal(hist.secret_events.length, 1);
+  assert.equal(hist.secret_events[0]!.event_id, "ev-1");
+  assert.equal(await svc.syncSecretAuditEvents(), 0);
 
   const thirtyDaysMs = 30 * 24 * 60 * 60_000;
   const bucket30d = chooseBucketSec(thirtyDaysMs);
