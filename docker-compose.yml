@@ -1,0 +1,163 @@
+name: sunday
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "100m"
+    max-file: "5"
+
+services:
+  nginx:
+    build:
+      context: ./nginx
+    image: sunday-nginx:local
+    container_name: sunday-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    depends_on:
+      - kernel
+    networks:
+      - sunday-edge-net
+      - sunday-apps-net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+    logging: *default-logging
+
+  sentinel:
+    build:
+      context: ./sentinel
+    image: sunday-sentinel:local
+    container_name: sunday-sentinel
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SENTINEL_ADDR: ":8081"
+      SENTINEL_CONFIG: "/etc/sentinel/routes.yaml"
+      SENTINEL_AUDIT_LOG: "/var/log/sentinel/audit.jsonl"
+    volumes:
+      - ./sentinel/routes.yaml:/etc/sentinel/routes.yaml:ro
+      - /srv/sunday/data/sentinel-logs:/var/log/sentinel
+      - /etc/sunday/secrets/openrouter_key:/run/secrets/openrouter_key:ro
+      - /etc/sunday/secrets/github_app_id:/run/secrets/github_app_id:ro
+      - /etc/sunday/secrets/github_app_installation_id:/run/secrets/github_app_installation_id:ro
+      - /etc/sunday/secrets/github_app_private_key.pem:/run/secrets/github_app_private_key.pem:ro
+      - /etc/sunday/secrets/kernel_to_sentinel_token:/run/secrets/kernel_to_sentinel_token:ro
+    networks:
+      - sunday-egress-net
+      - sentinel-outbound-net
+    logging: *default-logging
+
+  deployer:
+    build:
+      context: ./deployer
+    image: sunday-deployer:local
+    container_name: sunday-deployer
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DEPLOYER_ADDR: ":8082"
+      DEPLOYER_DOCKER_SOCKET: "/var/run/docker.sock"
+      DEPLOYER_WORKSPACE_ROOT: "/srv/sunday/workspace/apps"
+      DEPLOYER_DATA_ROOT: "/srv/sunday/data/apps"
+      DEPLOYER_HOST_DATA_ROOT: "/srv/sunday/data/apps"
+      DEPLOYER_APPS_NETWORK: "sunday-apps-net"
+      DEPLOYER_TOKEN_FILE: "/run/secrets/kernel_to_deployer_token"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/sunday/workspace/apps:/srv/sunday/workspace/apps:ro
+      - /srv/sunday/data/apps:/srv/sunday/data/apps
+      - /etc/sunday/secrets/kernel_to_deployer_token:/run/secrets/kernel_to_deployer_token:ro
+    networks:
+      - sunday-deploy-net
+      - sunday-apps-net
+    logging: *default-logging
+
+  kernel:
+    build:
+      context: ./kernel
+    image: sunday-kernel:local
+    container_name: sunday-kernel
+    restart: unless-stopped
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: "production"
+      PORT: "3000"
+      DB_PATH: "/data/kernel.sqlite"
+      UPLOADS_DIR: "/data/uploads"
+      REGISTRY_PATH: "/srv/sunday/apps/registry.json"
+      DOCS_DIR: "/srv/sunday/repo/docs"
+      TEMPLATES_DIR: "/workspace/templates"
+      APPS_WORKSPACE_DIR: "/workspace/apps"
+      STAGING_DIR: "/workspace/sunday-staging"
+      SENTINEL_URL: "http://sentinel:8081"
+      SENTINEL_TOKEN_FILE: "/run/secrets/kernel_to_sentinel_token"
+      DEPLOYER_URL: "http://deployer:8082"
+      DEPLOYER_TOKEN_FILE: "/run/secrets/kernel_to_deployer_token"
+      JWT_SECRET_FILE: "/run/secrets/jwt_secret"
+      KERNEL_LLM_BASE_URL: "http://kernel:3000/internal/llm/v1"
+      HOST_PROC_DIR: "/host/proc"
+      HOST_ROOT_DIR: "/host/root"
+    volumes:
+      - /srv/sunday/data/kernel.sqlite:/data/kernel.sqlite
+      - /srv/sunday/data/uploads:/data/uploads
+      - /srv/sunday/apps/registry.json:/srv/sunday/apps/registry.json
+      - /srv/sunday/repo/docs:/srv/sunday/repo/docs:ro
+      - /srv/sunday/workspace/templates:/workspace/templates:ro
+      - /srv/sunday/workspace/apps:/workspace/apps
+      - /srv/sunday/workspace/sunday-staging:/workspace/sunday-staging
+      - /proc:/host/proc:ro
+      - /:/host/root:ro
+      - /etc/sunday/secrets/kernel_to_sentinel_token:/run/secrets/kernel_to_sentinel_token:ro
+      - /etc/sunday/secrets/kernel_to_deployer_token:/run/secrets/kernel_to_deployer_token:ro
+      - /etc/sunday/secrets/jwt_secret:/run/secrets/jwt_secret:ro
+    networks:
+      - sunday-apps-net
+      - sunday-egress-net
+      - sunday-deploy-net
+    logging: *default-logging
+
+networks:
+  sunday-edge-net:
+    name: sunday-edge-net
+    driver: bridge
+  sunday-apps-net:
+    name: sunday-apps-net
+    driver: bridge
+    internal: true
+  sunday-egress-net:
+    name: sunday-egress-net
+    driver: bridge
+    internal: true
+  sunday-deploy-net:
+    name: sunday-deploy-net
+    driver: bridge
+    internal: true
+  sentinel-outbound-net:
+    name: sentinel-outbound-net
+    driver: bridge
