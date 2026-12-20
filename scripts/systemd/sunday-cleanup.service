@@ -1,0 +1,7 @@
+[Unit]
+Description=sunday weekly Docker cache and upload cleanup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker builder prune -f --filter "until=168h"
+ExecStart=/usr/bin/find /srv/sunday/data/uploads -type f -mtime +30 -delete

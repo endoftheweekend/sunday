@@ -1,0 +1,7 @@
+[Unit]
+Description=sunday hot SQLite snapshot backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/srv/sunday/repo/scripts/backup-sqlite.sh

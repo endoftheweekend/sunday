@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SUNDAY_ROOT="${SUNDAY_ROOT:-/srv/sunday}"
+REPO_DIR="${REPO_DIR:-$SUNDAY_ROOT/repo}"
+COMPOSE_FILE="${COMPOSE_FILE:-$REPO_DIR/docker-compose.yml}"
+STATE_DIR="${STATE_DIR:-$SUNDAY_ROOT/data/ops}"
+KERNEL_CONTAINER="${KERNEL_CONTAINER:-sunday-kernel}"
+KERNEL_HEALTH_URL="${KERNEL_HEALTH_URL:-http://127.0.0.1:3000/healthz}"
+
+mkdir -p "$STATE_DIR"
+
+usage() {
+  cat <<EOF
+Usage: sunday-ctl <command> [args]
+  upgrade-kernel <git-sha>   Build, drain, stop-and-recreate kernel with rollback
+  rollback-kernel            Recreate kernel from prior retained image
+  reset-auth [username]      Reset password and TOTP secret in kernel.sqlite
+  backup-now                 Run hot SQLite snapshot script immediately
+EOF
+  exit 1
+}
+
+prune_kernel_images() {
+  local keep_tag="$1"
+  local tags
+  tags=$(docker images --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' sunday-kernel \
+    | sort -r \
+    | awk -F'\t' '{print $2}' \
+    | grep -v '^sunday-kernel:<none>$' || true)
+  local kept=0
+  while IFS= read -r tag; do
+    [ -z "$tag" ] && continue
+    if [ "$tag" = "$keep_tag" ] || [ "$kept" -lt 2 ]; then
+      kept=$((kept + 1))
+      continue
+    fi
+    docker rmi "$tag" >/dev/null 2>&1 || true
+  done <<< "$tags"
+}
+
+wait_kernel_healthy() {
+  local attempts=30
+  for _ in $(seq 1 "$attempts"); do
+    if docker exec "$KERNEL_CONTAINER" node -e "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+recreate_kernel() {
+  local image="$1"
+  KERNEL_IMAGE="$image" docker compose -f "$COMPOSE_FILE" stop -t 30 kernel || true
+  KERNEL_IMAGE="$image" docker compose -f "$COMPOSE_FILE" rm -f kernel || true
+  local old_cid
+  old_cid=$(docker ps -aq -f "name=^${KERNEL_CONTAINER}$")
+  [ -n "$old_cid" ] && docker rm -f "$old_cid" >/dev/null 2>&1 || true
+  KERNEL_IMAGE="$image" docker compose -f "$COMPOSE_FILE" up -d --no-deps --no-build kernel
+}
+
+cmd_upgrade_kernel() {
+  local sha="${1:-}"
+  [ -z "$sha" ] && usage
+
+  local short_sha="${sha:0:8}"
+  local new_tag="sunday-kernel:${short_sha}"
+  local prev_tag=""
+  if [ -f "$STATE_DIR/current_kernel_image" ]; then
+    prev_tag=$(cat "$STATE_DIR/current_kernel_image")
+  else
+    prev_tag=$(docker inspect -f '{{.Config.Image}}' "$KERNEL_CONTAINER" 2>/dev/null || true)
+  fi
+
+  git -C "$REPO_DIR" fetch --all --prune
+  git -C "$REPO_DIR" checkout "$sha"
+  docker build --platform linux/arm64 -t "$new_tag" "$REPO_DIR/kernel"
+
+  docker tag "$new_tag" sunday-kernel:local
+  recreate_kernel sunday-kernel:local
+
+  if wait_kernel_healthy; then
+    [ -n "$prev_tag" ] && echo "$prev_tag" > "$STATE_DIR/previous_kernel_image"
+    echo "$new_tag" > "$STATE_DIR/current_kernel_image"
+    prune_kernel_images "$new_tag"
+    echo "upgrade ok: $new_tag"
+  else
+    echo "healthz failed for $new_tag; rolling back" >&2
+    if [ -n "$prev_tag" ]; then
+      docker tag "$prev_tag" sunday-kernel:local
+      recreate_kernel sunday-kernel:local
+      wait_kernel_healthy || echo "rollback healthz warning" >&2
+    fi
+    exit 1
+  fi
+}
+
+cmd_rollback_kernel() {
+  if [ ! -f "$STATE_DIR/previous_kernel_image" ]; then
+    echo "no previous kernel image recorded" >&2
+    exit 1
+  fi
+  local prev_tag
+  prev_tag=$(cat "$STATE_DIR/previous_kernel_image")
+  docker tag "$prev_tag" sunday-kernel:local
+  recreate_kernel sunday-kernel:local
+  wait_kernel_healthy
+  echo "$prev_tag" > "$STATE_DIR/current_kernel_image"
+  echo "rollback ok: $prev_tag"
+}
+
+cmd_reset_auth() {
+  local username="${1:-owner}"
+  read -r -s -p "New password for ${username}: " password
+  echo
+  [ -z "$password" ] && { echo "password required" >&2; exit 1; }
+
+  local db_path="$SUNDAY_ROOT/data/kernel.sqlite"
+  NEW_PW="$password" TARGET_USER="$username" DB_PATH="$db_path" node --input-type=module -e '
+    import crypto from "node:crypto";
+    import { DatabaseSync } from "node:sqlite";
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    const bytes = crypto.randomBytes(20);
+    let bits = 0, val = 0, totp = "";
+    for (const b of bytes) { val = (val << 8) | b; bits += 8; while (bits >= 5) { totp += alphabet[(val >>> (bits - 5)) & 31]; bits -= 5; } }
+    if (bits > 0) totp += alphabet[(val << (5 - bits)) & 31];
+    const nonce = crypto.randomBytes(16);
+    const key = crypto.argon2Sync("argon2id", { message: process.env.NEW_PW, nonce, parallelism: 1, tagLength: 32, memory: 65536, passes: 3 });
+    const hash = `$argon2id$v=19$m=65536,t=3,p=1$${nonce.toString("base64").replace(/=+$/,"")}$${key.toString("base64").replace(/=+$/,"")}`;
+    const db = new DatabaseSync(process.env.DB_PATH);
+    db.exec("PRAGMA busy_timeout = 5000;");
+    const existing = db.prepare("SELECT id FROM users WHERE username = ?").get(process.env.TARGET_USER);
+    if (existing) {
+      db.prepare("UPDATE users SET password_hash = ?, totp_secret = ?, updated_at = datetime(\x27now\x27) WHERE id = ?").run(hash, totp, existing.id);
+    } else {
+      db.prepare("INSERT INTO users (id, username, password_hash, totp_secret) VALUES (?, ?, ?, ?)").run(crypto.randomUUID(), process.env.TARGET_USER, hash, totp);
+    }
+    db.prepare("DELETE FROM revoked_jtis").run();
+    db.close();
+    console.log("TOTP Secret (Base32):", totp);
+  '
+}
+
+cmd_backup_now() {
+  "$REPO_DIR/scripts/backup-sqlite.sh"
+}
+
+case "${1:-}" in
+  upgrade-kernel) cmd_upgrade_kernel "${2:-}" ;;
+  rollback-kernel) cmd_rollback_kernel ;;
+  reset-auth) cmd_reset_auth "${2:-owner}" ;;
+  backup-now) cmd_backup_now ;;
+  *) usage ;;
+esac
