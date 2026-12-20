@@ -1,0 +1,23 @@
+{
+  "name": "sunday-kernel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "tsc && node -e \"const fs=require('node:fs'); fs.cpSync('ui/static','dist/ui/static',{recursive:true});\"",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --test dist/**/*.test.js dist/*.test.js"
+  },
+  "dependencies": {
+    "@langchain/langgraph": "^0.2.74",
+    "@langchain/core": "^0.3.58"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  }
+}
