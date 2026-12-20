@@ -26,8 +26,8 @@ nginx (TLS, auth_request, zero-reload regex /apps/<app>/ → sunday-app-<app>:80
 
 ## Repository Layout (Polyrepo)
 
-- **Control repo (`sunday`):** `kernel/`, `sentinel/`, `deployer/`, `nginx/`, `scripts/sunday-ctl`, `apps/registry.json`, `README.md`, `AGENT.md`, and `docs/`.
-- **Starter templates:** `sunday-app-template-ts` and `sunday-app-template-go` (each with `BASE_PATH` `url()` helper, `/healthz`, PID 1 `SIGTERM` drain, non-root ARM64 `Dockerfile`, and strict `.gitignore`).
+- **Control repo (`sunday`):** `kernel/`, `sentinel/`, `deployer/`, `nginx/`, `docker-compose.yml`, `templates/`, `scripts/sunday-ctl`, `scripts/backup-sqlite.sh`, `scripts/systemd/`, `apps/registry.json`, `README.md`, `AGENT.md`, and `docs/`.
+- **Starter templates:** `templates/sunday-app-template-ts` and `templates/sunday-app-template-go` (each with `BASE_PATH` `url()` helper, `/healthz`, PID 1 `SIGTERM` drain, non-root ARM64 `Dockerfile`, and strict `.gitignore`).
 - **Sub-app repos (`sunday-app-<name>`):** Independent repositories in a dedicated GitHub Organization (public by default unless marked private), checked out on the host without Git submodules and pinned by `commit_sha` in `apps/registry.json`.
 - **Host state (outside agent write scope):** `/srv/sunday/data/` (SQLite WAL DBs, uploads, per-app `/storage`) and `/etc/sunday/secrets/` (`0400` host files).
 
@@ -41,3 +41,32 @@ Agents must inspect only the **first two lines** (`# Title` and `Purpose: ...`) 
 - `docs/polyrepo-and-subapps.md` — GitHub Org/App PR flow, `apps/registry.json`, `BASE_PATH` contract, and opt-in sub-app LLM proxy.
 - `docs/chat-agent-sessions.md` — LangGraph.js bounded loop, HTMX/Alpine SSE streaming, SQLite WAL/FTS5 memory, and diff-hash approvals.
 - `docs/ops-and-upgrades.md` — `sunday-ctl` stop-and-recreate kernel upgrades, scheduled hot SQLite snapshots, and disk retention caps.
+
+## Local Development & Verification
+
+Requires **Node.js 24 LTS** (built-in `node:sqlite` and `node:crypto` Argon2id), **Go 1.24+**, and **Docker Compose v2**.
+
+```bash
+# Validate Compose topology
+docker compose config -q
+
+# Go services & template (test + linux/arm64 static build)
+(cd sentinel && go vet ./... && go test ./... && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./cmd/sentinel)
+(cd deployer && go vet ./... && go test ./... && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./cmd/deployer)
+(cd templates/sunday-app-template-go && go test ./... && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build .)
+
+# TypeScript kernel & template (Node 24 LTS)
+(cd templates/sunday-app-template-ts && npm run typecheck && npm test)
+(cd kernel && npm run typecheck && npm run build && node --test dist/core/core.test.js dist/features/agent/agent.test.js dist/server.test.js)
+
+# Ops scripts
+bash -n scripts/sunday-ctl scripts/backup-sqlite.sh
+```
+
+## Host Bootstrap Checklist
+
+1. Copy `sentinel/routes.yaml.example` to `sentinel/routes.yaml` and fill in your GitHub Org and control repo coordinates.
+2. Provision `0400` secret files under `/etc/sunday/secrets/` (`openrouter_key`, `github_app_id`, `github_app_installation_id`, `github_app_private_key.pem`, `kernel_to_sentinel_token`, `kernel_to_deployer_token`, `jwt_secret`).
+3. Provision TLS certificates at `/etc/letsencrypt/live/sunday/`.
+4. Start the stack with `docker compose up -d --build`, then initialize the owner account and TOTP secret with `scripts/sunday-ctl reset-auth`.
+5. Install `scripts/systemd/*.service` and `*.timer` into `/etc/systemd/system/` and enable both timers.
