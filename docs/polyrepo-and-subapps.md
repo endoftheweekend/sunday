@@ -14,7 +14,7 @@ Purpose: Defines the GitHub Org PR workflow, apps/registry.json schema, BASE_PAT
     "metrics": {
       "name": "metrics",
       "title": "System Metrics",
-      "repo_url": "[https://github.com/](https://github.com/)<org>/sunday-app-metrics",
+      "repo_url": "https://github.com/<org>/sunday-app-metrics",
       "visibility": "public",
       "commit_sha": "a1b2c3d4",
       "route": "/apps/metrics/",
