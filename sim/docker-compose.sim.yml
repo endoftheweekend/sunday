@@ -1,0 +1,27 @@
+name: sunday-sim
+
+services:
+  vm:
+    build:
+      context: ..
+      dockerfile: sim/Dockerfile
+    image: sunday-vm:local
+    container_name: sunday-vm
+    privileged: true
+    ports:
+      - "${SIM_HTTP_PORT:-8080}:80"
+      - "${SIM_HTTPS_PORT:-8443}:443"
+    environment:
+      SIM_STORAGE_DRIVER: "${SIM_STORAGE_DRIVER:-overlay2}"
+      SIM_AUTO_UP: "${SIM_AUTO_UP:-true}"
+      SIM_HTTPS_PORT: "${SIM_HTTPS_PORT:-8443}"
+    volumes:
+      - sunday-sim-docker:/var/lib/docker
+      - sunday-sim-data:/srv/sunday/data
+      - sunday-sim-secrets:/etc/sunday/secrets
+    restart: unless-stopped
+
+volumes:
+  sunday-sim-docker:
+  sunday-sim-data:
+  sunday-sim-secrets:
