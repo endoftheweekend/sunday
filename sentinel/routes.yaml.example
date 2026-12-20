@@ -1,0 +1,9 @@
+openrouter_base_url: https://openrouter.ai/api/v1
+openrouter_rpm: 60
+github_api_base_url: https://api.github.com
+github_git_base_url: https://github.com
+github_org: example-sunday-apps
+control_repo_owner: example-owner
+control_repo_name: sunday
+secrets_dir: /run/secrets
+enforce_secret_perms: true
