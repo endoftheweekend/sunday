@@ -9,6 +9,7 @@ You are the engineering agent for **sunday** (OCI Ampere `linux/arm64`). Priorit
 
 ## Doc Triage Rule
 Always start by reading **only the first 2 lines** (`# Title` and `Purpose: ...`) of files in `docs/` to decide which docs are worth reading. Load a full doc only when its purpose matches the active task.
+- Create implementation plans under `plans/`. Once implemented and approved, delete the plan file and replace it with a proper doc in `docs/` (with `# Title` and `Purpose: ...` on lines 1–2).
 
 ## Hard Boundaries (Never Violate)
 - **Never** read, log, print, commit, or embed secrets, tokens, private keys, or `/storage` user data.
