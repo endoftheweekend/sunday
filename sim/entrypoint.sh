@@ -76,7 +76,7 @@ bootstrap_secrets_and_tls() {
     if [ -n "${SIM_ADMIN_TOTP_SECRET:-}" ]; then
       admin_totp="$SIM_ADMIN_TOTP_SECRET"
     else
-      admin_totp="$(openssl rand 20 | base32 | tr -d '=\n')"
+      admin_totp="$(head -c 256 /dev/urandom | tr -dc 'A-Z2-7' | head -c 32)"
       echo "Generated sentinel admin_totp_secret (save in authenticator app): $admin_totp"
     fi
     write_secret "$SECRETS_DIR/sentinel/admin_totp_secret" "$admin_totp" "65532:65532"
