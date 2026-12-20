@@ -1,0 +1,14 @@
+.env
+.env.*
+*.pem
+*.key
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/storage
+storage/
+server
+*.log
+notes/
+personal/
+.DS_Store
