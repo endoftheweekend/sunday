@@ -111,7 +111,34 @@ secrets:
   3. Write to temp file in `/run/secrets-rw/` with mode `0400`, `fsync`, `os.Rename` over target, `fsync` parent dir.
   4. Persist metadata sidecar `/run/secrets-rw/.meta.json` (`0600`) with `{ id, fingerprint_sha256_12, updated_at, last_status }` — zero secret bytes.
   5. Swap active value in `SecretStore` under `sync.RWMutex` and push the old value onto a bounded 2-slot scrubber ring buffer so in-flight error responses remain scrubbed.
-  6. Append `{ ts, event: "secret_rotated", id, fingerprint, status }` to `audit.jsonl`.
+  6. Append `{ event_id, ts, event: "secret_rotated", id, fingerprint, status }` to `audit.jsonl` (metadata only — never secret bytes). Also emit `secret_rotation_failed` and `secret_admin_lockout` events on unauthorized attempts.
+
+---
+
+## 3b. Rotation Changelog & `/metrics` Integration
+
+Rather than adding a SQLite driver dependency to `sentinel` (keeping the trust-boundary binary pure Go stdlib, `CGO_ENABLED=0`), `sentinel` remains the append-only source of truth (`audit.jsonl`) and `kernel` mirrors metadata into `kernel.sqlite` (built-in `node:sqlite`):
+
+- **`sentinel` (`:8081`, caller-authenticated with `X-Sentinel-Token`):**
+  - Add read-only `GET /v1/secrets/audit?since_id=&from=&to=&limit=200` returning **strictly non-secret metadata** events (`secret_rotated`, `secret_rotation_failed`, `secret_admin_lockout`) from `audit.jsonl`:
+    `{ event_id, ts, event, secret_id, fingerprint, status }`.
+- **`kernel` (`kernel/core/db/index.ts`, migration `id: 3`):**
+  ```sql
+  CREATE TABLE IF NOT EXISTS secret_audit_events (
+    event_id TEXT PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    secret_id TEXT,
+    fingerprint TEXT,
+    status TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_secret_audit_events_ts ON secret_audit_events(ts);
+  ```
+- **Sync:** `MetricsService.recordSample()` (every 30s) pulls new events from `sentinel` (`since_id` cursor) and inserts them with `INSERT OR IGNORE` so events survive restarts and never duplicate.
+- **`GET /api/metrics/history` & `/metrics` UI:**
+  - Include range-filtered `secret_events` in `GET /api/metrics/history` (using the existing `parseMetricsRange` `range` / `from` / `to` filter) and `secret_rotations_count` in `/api/metrics`.
+  - Render a **Secret Rotation Changelog** table on `/metrics` (timestamp, secret ID, event badge, short fingerprint, status) plus a KPI count for rotations / lockouts in the selected range.
+  - Because `audit.jsonl` never contains secret values, `kernel` still stays 100% blind to all secrets.
 
 ---
 
@@ -143,7 +170,10 @@ Served directly by `sentinel` via Go `html/template` (auto-escaped):
    - Add `sentinel-admin-net` (`internal: true`) connecting only `nginx` and `sentinel`.
    - Mount `/etc/sunday/secrets/sentinel-rw:/run/secrets-rw` (`65532:65532`, `0700`) and generate `admin_totp_secret` (`0400`, `65532:65532`) in `sim/entrypoint.sh`.
    - Add global `secrets_get_limit` (`3r/m`, `burst=2`) and `secrets_post_limit` (`6r/m`, `burst=3`) + `/admin/secrets` location proxying directly to `http://sentinel:8083` with `auth_request /internal/auth/verify`.
-6. **Docs:** Update `docs/security-sentinel.md`, `docs/architecture.md`, and `README.md` bootstrap checklist (adding `admin_totp_secret` and `sentinel-rw/`).
+6. **Changelog & `/metrics` (`sentinel/cmd/sentinel/server.go`, `kernel/core/db/index.ts`, `kernel/features/metrics.ts`, `kernel/ui/metrics.ts`):**
+   - Add read-only `GET /v1/secrets/audit` on `:8081`.
+   - Add `secret_audit_events` migration (`id: 3`), periodic `since_id` sync in `MetricsService`, `secret_events` in `GET /api/metrics/history`, and the **Secret Rotation Changelog** table on `/metrics`.
+7. **Docs:** Update `docs/security-sentinel.md`, `docs/architecture.md`, `docs/metrics-dashboard.md`, and `README.md` bootstrap checklist (adding `admin_totp_secret` and `sentinel-rw/`).
 
 ---
 
@@ -157,4 +187,5 @@ Served directly by `sentinel` via Go `html/template` (auto-escaped):
   - Global `GET /admin/secrets` flood hits `429` at Nginx (`3r/m`, `burst=2`).
 - Rotating `openrouter_key` validates against OpenRouter `/key`, takes effect immediately with **zero container restart**, updates the fingerprint, and keeps the previous key scrubbed from error bodies.
 - Adding a brand-new secret entry to `secrets.yaml` automatically renders its rotation card on `/admin/secrets` with no Go code change.
-- All existing and new `sentinel` unit tests pass; `sunday-vm` boots cleanly and rotates a secret end-to-end via `https://localhost:8443/admin/secrets`.
+- Rotation, failure, and lockout events sync into `secret_audit_events` in `kernel.sqlite` with zero secret bytes and render in the range-filtered **Secret Rotation Changelog** on `/metrics`.
+- All existing and new `sentinel` and `kernel` unit tests pass; `sunday-vm` boots cleanly and rotates a secret end-to-end via `https://localhost:8443/admin/secrets`.
