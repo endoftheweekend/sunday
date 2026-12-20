@@ -1,0 +1,27 @@
+# Security, Authentication & Sentinel Broker
+Purpose: Specifies public HTTPS auth (Argon2id + TOTP + 1-day JWT), secret isolation, and sentinel's OpenRouter and GitHub egress policies.
+
+## Ingress Authentication (`nginx` + `kernel/core/auth`)
+- **Public HTTPS:** TLS terminated at `nginx` (Let's Encrypt) with strict rate limiting on `/login` and `/api/auth/*`.
+- **Login flow:** Single-user password verified with Argon2id + TOTP 2FA verification.
+- **Session token:** 1-day signed JWT issued in an `HttpOnly; Secure; SameSite=Lax` cookie containing a unique `jti`.
+- **Shared verification:** `nginx` runs `auth_request /internal/auth/verify` on `/chat`, `/api/*`, and `/apps/*`. `kernel` validates signature, expiry, and checks `revoked_jtis` in `kernel.sqlite` (rows auto-pruned after 24h) so logout revokes tokens immediately.
+- **Lockout recovery:** Reset password or TOTP only via host CLI (`sunday-ctl reset-auth`).
+
+## Sentinel Capability Gateway (Go)
+`sentinel` is a small, config-driven Go binary (`routes.yaml` mounted `:ro`) with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, and non-root UID.
+
+| Internal Route | Upstream | Secret Source | Enforced Policy |
+| :--- | :--- | :--- | :--- |
+| `/v1/openrouter/*` | `https://openrouter.ai/api/v1/*` | `/run/secrets/openrouter_key` | Allow `/chat/completions`, `/models`, `/key` only; SSE `FlushInterval: -1`; RPM rate limit |
+| `/v1/github/create-app-repo` | `https://api.github.com/orgs/<org>/repos` | GitHub App private key | Enforce `sunday-app-*` name regex; default `private: false` unless explicitly requested |
+| `/v1/github/api/*` | `https://api.github.com/*` | GitHub App installation token | Scoped to dedicated org + `sunday` PR endpoints; blocks repo delete/admin endpoints |
+| `/v1/github/git/*` | `https://github.com/*` | GitHub App installation token | Smart-HTTP proxy; blocks force-push and direct push to `main`; runs pre-push secret scan |
+
+## Mandatory Security Invariants
+- **Caller auth:** `kernel` authenticates to `sentinel` with a separate internal token (`/run/secrets/kernel_to_sentinel_token`), stripped before proxying upstream.
+- **No env secrets:** Never pass API keys or private keys via Docker `environment:`.
+- **Response scrubbing:** Non-2xx upstream bodies are scrubbed against loaded secret values before returning to `kernel`.
+- **Pre-push public-repo scan:** Because new `sunday-app-*` repos default to public, `sentinel` inspects outgoing Git push payloads/diffs for common token patterns and forbidden file markers before forwarding to GitHub.
+- **Audit log:** Every outbound call logs `{ ts, route, method, path, status, latency_ms, approval_id }` to a `sentinel`-owned append-only `audit.jsonl`.
+- **Non-lifecycle rule:** `kernel` and `deployer` cannot start, stop, restart, inspect mounts of, or recreate `sentinel`.
