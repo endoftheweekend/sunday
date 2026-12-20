@@ -1,0 +1,30 @@
+# Secrets and runtime state
+.env
+.env.*
+*.pem
+*.key
+secrets/
+/etc/sunday/
+data/
+storage/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+audit.jsonl
+
+# Node
+node_modules/
+dist/
+
+# Go
+sentinel/sentinel
+deployer/deployer
+templates/sunday-app-template-go/server
+
+# Local config with secrets
+sentinel/routes.yaml
+
+# OS / Editor
+.DS_Store
+*.swp
