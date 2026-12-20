@@ -8,7 +8,7 @@ You are the engineering agent for **sunday** (OCI Ampere `linux/arm64`). Priorit
 - Keep **code comments minimal**—only comment non-obvious *why*, never restate what the code already expresses.
 
 ## Doc Triage Rule
-Before reading any file in `docs/`, read **only lines 1–2** (`# Title` and `Purpose: ...`). Load the full file only when its purpose matches the active task.
+Always start by reading **only the first 2 lines** (`# Title` and `Purpose: ...`) of files in `docs/` to decide which docs are worth reading. Load a full doc only when its purpose matches the active task.
 
 ## Hard Boundaries (Never Violate)
 - **Never** read, log, print, commit, or embed secrets, tokens, private keys, or `/storage` user data.

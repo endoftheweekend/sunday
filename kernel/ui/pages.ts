@@ -76,8 +76,8 @@ export function renderHomePage(registry: AppRegistry, username: string): string 
   }).join("\n");
 
   const metricsApp = registry.apps["metrics"];
-  const metricsHref = metricsApp ? metricsApp.route : "/api/metrics";
-  const metricsTarget = `target="_blank" rel="noopener noreferrer"`;
+  const metricsHref = metricsApp ? metricsApp.route : "/metrics";
+  const metricsTarget = metricsApp ? `target="_blank" rel="noopener noreferrer"` : "";
 
   return layout(
     "Home",

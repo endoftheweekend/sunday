@@ -40,6 +40,7 @@ Agents must inspect only the **first two lines** (`# Title` and `Purpose: ...`) 
 - `docs/deployer-and-routing.md` — Go `deployer` API contract, container hardening, and zero-reload Nginx strip-prefix routing.
 - `docs/polyrepo-and-subapps.md` — GitHub Org/App PR flow, `apps/registry.json`, `BASE_PATH` contract, and opt-in sub-app LLM proxy.
 - `docs/chat-agent-sessions.md` — LangGraph.js bounded loop, HTMX/Alpine SSE streaming, SQLite WAL/FTS5 memory, and diff-hash approvals.
+- `docs/metrics-dashboard.md` — Built-in `/metrics` dashboard, SQLite time-series tables, range-filtered JSON APIs, and Chart.js UI controls.
 - `docs/ops-and-upgrades.md` — `sunday-ctl` stop-and-recreate kernel upgrades, scheduled hot SQLite snapshots, and disk retention caps.
 
 ## Local Development & Verification
