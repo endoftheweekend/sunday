@@ -61,7 +61,7 @@ func newTestSentinel(t *testing.T, orSrv, ghAPISrv, ghGitSrv *httptest.Server) (
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = audit.Close() })
-	s, err := NewSentinel(cfg, Secrets{OpenRouterKey: orKey, CallerToken: caller}, fakeGH{tok: "ghs_testtoken1234567890123456"}, audit, nil)
+	s, err := NewSentinel(cfg, nil, Secrets{OpenRouterKey: orKey, CallerToken: caller}, fakeGH{tok: "ghs_testtoken1234567890123456"}, audit, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
