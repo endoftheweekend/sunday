@@ -8,5 +8,5 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o
 FROM --platform=linux/arm64 gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /out/sentinel /sentinel
 USER 65532:65532
-EXPOSE 8081
+EXPOSE 8081 8083
 ENTRYPOINT ["/sentinel"]

@@ -6,4 +6,6 @@ github_org: example-sunday-apps
 control_repo_owner: example-owner
 control_repo_name: sunday
 secrets_dir: /run/secrets
+secrets_rw_dir: /run/secrets-rw
+secrets_config_path: /etc/sentinel/secrets.yaml
 enforce_secret_perms: true

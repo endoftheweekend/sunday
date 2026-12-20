@@ -51,7 +51,9 @@ write_secret() {
 }
 
 bootstrap_secrets_and_tls() {
-  mkdir -p "$SECRETS_DIR/sentinel" "$SECRETS_DIR/kernel" "$SECRETS_DIR/deployer" "$CERT_DIR" /var/www/certbot
+  mkdir -p "$SECRETS_DIR/sentinel" "$SECRETS_DIR/sentinel-rw" "$SECRETS_DIR/kernel" "$SECRETS_DIR/deployer" "$CERT_DIR" /var/www/certbot
+  chown 65532:65532 "$SECRETS_DIR/sentinel-rw"
+  chmod 0700 "$SECRETS_DIR/sentinel-rw"
 
   local s_tok d_tok jwt_tok
   s_tok="$(openssl rand -hex 24)"
@@ -66,15 +68,22 @@ bootstrap_secrets_and_tls() {
   fi
 
   write_secret "$SECRETS_DIR/sentinel/openrouter_key" "${SIM_OPENROUTER_KEY:-sk-or-v1-sim-placeholder-000000000000}" "65532:65532"
-  write_secret "$SECRETS_DIR/sentinel/github_app_id" "${SIM_GITHUB_APP_ID:-1}" "65532:65532"
-  write_secret "$SECRETS_DIR/sentinel/github_app_installation_id" "${SIM_GITHUB_APP_INSTALLATION_ID:-1}" "65532:65532"
+  write_secret "$SECRETS_DIR/sentinel/github_pat" "${SIM_GITHUB_PAT:-ghp_simplaceholder000000000000000000}" "65532:65532"
   write_secret "$SECRETS_DIR/sentinel/kernel_to_sentinel_token" "$s_tok" "65532:65532"
 
-  if [ ! -f "$SECRETS_DIR/sentinel/github_app_private_key.pem" ]; then
-    openssl genrsa -out "$SECRETS_DIR/sentinel/github_app_private_key.pem" 2048 2>/dev/null
+  if [ ! -f "$SECRETS_DIR/sentinel/admin_totp_secret" ]; then
+    local admin_totp
+    if [ -n "${SIM_ADMIN_TOTP_SECRET:-}" ]; then
+      admin_totp="$SIM_ADMIN_TOTP_SECRET"
+    else
+      admin_totp="$(openssl rand 20 | base32 | tr -d '=\n')"
+      echo "Generated sentinel admin_totp_secret (save in authenticator app): $admin_totp"
+    fi
+    write_secret "$SECRETS_DIR/sentinel/admin_totp_secret" "$admin_totp" "65532:65532"
+  else
+    chown 65532:65532 "$SECRETS_DIR/sentinel/admin_totp_secret"
+    chmod 0400 "$SECRETS_DIR/sentinel/admin_totp_secret"
   fi
-  chown 65532:65532 "$SECRETS_DIR/sentinel/github_app_private_key.pem"
-  chmod 0400 "$SECRETS_DIR/sentinel/github_app_private_key.pem"
 
   write_secret "$SECRETS_DIR/kernel/kernel_to_sentinel_token" "$s_tok" "10001:10001"
   write_secret "$SECRETS_DIR/kernel/kernel_to_deployer_token" "$d_tok" "10001:10001"
@@ -91,8 +100,18 @@ github_org: ${SIM_GITHUB_ORG:-sunday-sim-org}
 control_repo_owner: ${SIM_CONTROL_OWNER:-sunday-sim}
 control_repo_name: sunday
 secrets_dir: /run/secrets
+secrets_rw_dir: /run/secrets-rw
+secrets_config_path: /etc/sentinel/secrets.yaml
 enforce_secret_perms: true
 EOF
+  fi
+
+  if [ ! -f "$REPO_DIR/sentinel/secrets.yaml" ]; then
+    if [ -f "$REPO_DIR/sentinel/secrets.yaml.example" ]; then
+      cp "$REPO_DIR/sentinel/secrets.yaml.example" "$REPO_DIR/sentinel/secrets.yaml"
+    else
+      echo "secrets:" > "$REPO_DIR/sentinel/secrets.yaml"
+    fi
   fi
 
   if [ ! -f "$CERT_DIR/fullchain.pem" ] || [ ! -f "$CERT_DIR/privkey.pem" ]; then
