@@ -52,6 +52,7 @@ services:
     environment:
       SENTINEL_ADDR: ":8081"
       SENTINEL_ADMIN_ADDR: ":8083"
+      SENTINEL_ADMIN_ALLOW_CIDR: "172.30.10.0/24"
       SENTINEL_CONFIG: "/etc/sentinel/routes.yaml"
       SENTINEL_SECRETS_CONFIG: "/etc/sentinel/secrets.yaml"
       SENTINEL_AUDIT_LOG: "/var/log/sentinel/audit.jsonl"
@@ -168,3 +169,6 @@ networks:
     name: sentinel-admin-net
     driver: bridge
     internal: true
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24

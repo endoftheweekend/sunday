@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -21,6 +22,7 @@ type AdminServer struct {
 	audit      *AuditLogger
 	guard      *AdminGuard
 	csrfSecret []byte
+	allowNet   *net.IPNet
 	httpClient *http.Client
 }
 
@@ -40,12 +42,38 @@ func NewAdminServer(cfg Config, store *SecretStore, audit *AuditLogger, guard *A
 	}
 }
 
+func (a *AdminServer) SetAllowCIDR(cidr string) error {
+	if cidr == "" {
+		return nil
+	}
+	_, ipNet, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return err
+	}
+	a.allowNet = ipNet
+	return nil
+}
+
+func (a *AdminServer) cidrGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.allowNet != nil {
+			host, _, err := net.SplitHostPort(r.RemoteAddr)
+			ip := net.ParseIP(host)
+			if err != nil || ip == nil || !a.allowNet.Contains(ip) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (a *AdminServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/secrets", a.handleGetPage)
 	mux.HandleFunc("GET /admin/secrets/", a.handleGetPage)
 	mux.HandleFunc("POST /admin/secrets/{id}", a.handleRotate)
-	return mux
+	return a.cidrGuard(mux)
 }
 
 func (a *AdminServer) signCSRF(user string, now time.Time) string {

@@ -4,12 +4,44 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 )
+
+func bindAddrInCIDR(addr, cidr string) (string, error) {
+	if cidr == "" {
+		return addr, nil
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+	_, ipNet, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return "", err
+	}
+	ifaces, err := net.InterfaceAddrs()
+	if err != nil {
+		return "", err
+	}
+	for _, a := range ifaces {
+		var ip net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip != nil && ipNet.Contains(ip) {
+			return net.JoinHostPort(ip.String(), port), nil
+		}
+	}
+	return "", errors.New("no interface IP found in CIDR " + cidr)
+}
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -60,6 +92,16 @@ func main() {
 		os.Exit(1)
 	}
 	admin := NewAdminServer(cfg, store, audit, NewAdminGuard())
+	adminCIDR := os.Getenv("SENTINEL_ADMIN_ALLOW_CIDR")
+	if err := admin.SetAllowCIDR(adminCIDR); err != nil {
+		logger.Error("invalid SENTINEL_ADMIN_ALLOW_CIDR", "err", err)
+		os.Exit(1)
+	}
+	boundAdminAddr, err := bindAddrInCIDR(adminAddr, adminCIDR)
+	if err != nil {
+		logger.Error("resolve admin bind addr failed", "err", err)
+		os.Exit(1)
+	}
 
 	srv := &http.Server{
 		Addr:              addr,
@@ -67,7 +109,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	adminSrv := &http.Server{
-		Addr:              adminAddr,
+		Addr:              boundAdminAddr,
 		Handler:           admin.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
