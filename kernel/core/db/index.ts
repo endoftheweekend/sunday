@@ -142,6 +142,39 @@ const MIGRATIONS: Array<{ id: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_llm_usage_app_created ON llm_usage(app_name, created_at);
     `,
   },
+  {
+    id: 2,
+    sql: `
+      CREATE TABLE IF NOT EXISTS metrics_samples (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        load_1m REAL NOT NULL,
+        load_5m REAL NOT NULL,
+        load_15m REAL NOT NULL,
+        mem_used_mb REAL NOT NULL,
+        mem_total_mb REAL NOT NULL,
+        disk_used_gb REAL NOT NULL,
+        disk_total_gb REAL NOT NULL,
+        openrouter_usage_usd REAL,
+        openrouter_limit_remaining_usd REAL
+      );
+      CREATE INDEX IF NOT EXISTS idx_metrics_samples_ts ON metrics_samples(ts);
+
+      CREATE TABLE IF NOT EXISTS container_metrics_samples (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        app_name TEXT NOT NULL,
+        container_name TEXT NOT NULL,
+        state TEXT NOT NULL,
+        cpu_percent REAL NOT NULL,
+        memory_mb REAL NOT NULL,
+        memory_limit_mb REAL NOT NULL,
+        pids INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_container_samples_ts ON container_metrics_samples(ts);
+      CREATE INDEX IF NOT EXISTS idx_container_samples_app_ts ON container_metrics_samples(app_name, ts);
+    `,
+  },
 ];
 
 export function openDatabase(dbPath: string): KernelDB {
