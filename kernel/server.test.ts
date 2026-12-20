@@ -46,6 +46,13 @@ test("kernel HTTP auth gate, login, auth_request verify, pages, and logout revoc
     const metricsUnauth = await fetch(`${base}/api/metrics`);
     assert.equal(metricsUnauth.status, 401);
 
+    const metricsHistUnauth = await fetch(`${base}/api/metrics/history`);
+    assert.equal(metricsHistUnauth.status, 401);
+
+    const metricsPageUnauth = await fetch(`${base}/metrics`, { redirect: "manual" });
+    assert.equal(metricsPageUnauth.status, 302);
+    assert.equal(metricsPageUnauth.headers.get("location"), "/login");
+
     const chatRedirect = await fetch(`${base}/chat`, { redirect: "manual" });
     assert.equal(chatRedirect.status, 302);
     assert.equal(chatRedirect.headers.get("location"), "/login");
@@ -70,7 +77,21 @@ test("kernel HTTP auth gate, login, auth_request verify, pages, and logout revoc
     assert.equal(homeRes.status, 200);
     const homeHtml = await homeRes.text();
     assert.match(homeHtml, /Chat/);
-    assert.match(homeHtml, /Metrics/);
+    assert.match(homeHtml, /href="\/metrics"/);
+
+    const metricsPageRes = await fetch(`${base}/metrics`, { headers: { cookie } });
+    assert.equal(metricsPageRes.status, 200);
+    const metricsHtml = await metricsPageRes.text();
+    assert.match(metricsHtml, /metricsDashboard/);
+
+    const metricsApiRes = await fetch(`${base}/api/metrics?range=1h`, { headers: { cookie } });
+    assert.equal(metricsApiRes.status, 200);
+
+    const metricsHistRes = await fetch(`${base}/api/metrics/history?range=1h`, { headers: { cookie } });
+    assert.equal(metricsHistRes.status, 200);
+
+    const badRangeRes = await fetch(`${base}/api/metrics/history?range=bogus`, { headers: { cookie } });
+    assert.equal(badRangeRes.status, 400);
 
     const chatRes = await fetch(`${base}/chat`, { headers: { cookie } });
     assert.equal(chatRes.status, 200);
