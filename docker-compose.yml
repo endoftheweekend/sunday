@@ -55,11 +55,11 @@ services:
     volumes:
       - ./sentinel/routes.yaml:/etc/sentinel/routes.yaml:ro
       - /srv/sunday/data/sentinel-logs:/var/log/sentinel
-      - /etc/sunday/secrets/openrouter_key:/run/secrets/openrouter_key:ro
-      - /etc/sunday/secrets/github_app_id:/run/secrets/github_app_id:ro
-      - /etc/sunday/secrets/github_app_installation_id:/run/secrets/github_app_installation_id:ro
-      - /etc/sunday/secrets/github_app_private_key.pem:/run/secrets/github_app_private_key.pem:ro
-      - /etc/sunday/secrets/kernel_to_sentinel_token:/run/secrets/kernel_to_sentinel_token:ro
+      - /etc/sunday/secrets/sentinel/openrouter_key:/run/secrets/openrouter_key:ro
+      - /etc/sunday/secrets/sentinel/github_app_id:/run/secrets/github_app_id:ro
+      - /etc/sunday/secrets/sentinel/github_app_installation_id:/run/secrets/github_app_installation_id:ro
+      - /etc/sunday/secrets/sentinel/github_app_private_key.pem:/run/secrets/github_app_private_key.pem:ro
+      - /etc/sunday/secrets/sentinel/kernel_to_sentinel_token:/run/secrets/kernel_to_sentinel_token:ro
     networks:
       - sunday-egress-net
       - sentinel-outbound-net
@@ -72,6 +72,7 @@ services:
     container_name: sunday-deployer
     restart: unless-stopped
     read_only: true
+    user: "0:0"
     cap_drop:
       - ALL
     security_opt:
@@ -88,7 +89,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - /srv/sunday/workspace/apps:/srv/sunday/workspace/apps:ro
       - /srv/sunday/data/apps:/srv/sunday/data/apps
-      - /etc/sunday/secrets/kernel_to_deployer_token:/run/secrets/kernel_to_deployer_token:ro
+      - /etc/sunday/secrets/deployer/kernel_to_deployer_token:/run/secrets/kernel_to_deployer_token:ro
     networks:
       - sunday-deploy-net
       - sunday-apps-net
@@ -133,9 +134,9 @@ services:
       - /srv/sunday/workspace/sunday-staging:/workspace/sunday-staging
       - /proc:/host/proc:ro
       - /:/host/root:ro
-      - /etc/sunday/secrets/kernel_to_sentinel_token:/run/secrets/kernel_to_sentinel_token:ro
-      - /etc/sunday/secrets/kernel_to_deployer_token:/run/secrets/kernel_to_deployer_token:ro
-      - /etc/sunday/secrets/jwt_secret:/run/secrets/jwt_secret:ro
+      - /etc/sunday/secrets/kernel/kernel_to_sentinel_token:/run/secrets/kernel_to_sentinel_token:ro
+      - /etc/sunday/secrets/kernel/kernel_to_deployer_token:/run/secrets/kernel_to_deployer_token:ro
+      - /etc/sunday/secrets/kernel/jwt_secret:/run/secrets/jwt_secret:ro
     networks:
       - sunday-apps-net
       - sunday-egress-net

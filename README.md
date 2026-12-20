@@ -66,7 +66,10 @@ bash -n scripts/sunday-ctl scripts/backup-sqlite.sh
 ## Host Bootstrap Checklist
 
 1. Copy `sentinel/routes.yaml.example` to `sentinel/routes.yaml` and fill in your GitHub Org and control repo coordinates.
-2. Provision `0400` secret files under `/etc/sunday/secrets/` (`openrouter_key`, `github_app_id`, `github_app_installation_id`, `github_app_private_key.pem`, `kernel_to_sentinel_token`, `kernel_to_deployer_token`, `jwt_secret`).
+2. Provision `0400` secret files under `/etc/sunday/secrets/` split by owning UID:
+   - `sentinel/` (`65532:65532`): `openrouter_key`, `github_app_id`, `github_app_installation_id`, `github_app_private_key.pem`, `kernel_to_sentinel_token`
+   - `kernel/` (`10001:10001`): `kernel_to_sentinel_token`, `kernel_to_deployer_token`, `jwt_secret`
+   - `deployer/` (`0:0`): `kernel_to_deployer_token`
 3. Provision TLS certificates at `/etc/letsencrypt/live/sunday/`.
 4. Start the stack with `docker compose up -d --build`, then initialize the owner account and TOTP secret with `scripts/sunday-ctl reset-auth`.
 5. Install `scripts/systemd/*.service` and `*.timer` into `/etc/systemd/system/` and enable both timers.
