@@ -26,16 +26,24 @@ Browser ──HTTPS──▶ nginx (frozen, host-managed; tight rate limit)
 
 ### Layer 1 — `nginx` Edge Limit (`nginx/nginx.conf`)
 Dedicated zones separate from `/login` (`auth_limit: 10r/m`):
-- `limit_req_zone $binary_remote_addr zone=secrets_get_limit:10m rate=6r/m;` (`burst=3 nodelay` on `GET /admin/secrets`)
-- `limit_req_zone $binary_remote_addr zone=secrets_post_limit:10m rate=2r/m;` (`burst=1 nodelay` on `POST /admin/secrets/*`, returns `429`)
-- Use `map $request_method` or separate method-matched locations so `POST` hits the ultra-tight zone.
+- **Global `GET` limit (shared across all IPs):** use a constant key via `map` (empty key skips `limit_req` in Nginx):
+  ```nginx
+  map $request_method $secrets_get_key {
+      GET     "global_secrets_get";
+      default "";
+  }
+  limit_req_zone $secrets_get_key zone=secrets_get_limit:1m rate=3r/m;
+  ```
+  with `limit_req zone=secrets_get_limit burst=2 nodelay;` on `/admin/secrets`.
+- **`POST` edge flood guard:** `limit_req_zone $binary_remote_addr zone=secrets_post_limit:10m rate=6r/m;` (`burst=3 nodelay`, returns `429`). Kept loose enough to rotate multiple keys in one sitting (e.g., `openrouter_key` + `github_pat`) because Nginx cannot distinguish valid vs invalid TOTP before proxying; strict unauthorized-attempt throttling lives in `sentinel`.
 
-### Layer 2 — `sentinel` In-Process Limit & Lockout (`sentinel/cmd/sentinel/admin.go`)
-Because Nginx limits are per-IP, enforce a **global** limiter inside `sentinel` (single-owner service):
-- **POST sliding window:** max **3 rotation requests per 5 minutes** globally (returns `429 Too Many Requests` + `Retry-After`).
-- **TOTP failure lockout:** track consecutive failed TOTP checks across all keys:
-  - 3 consecutive failures → **5-minute lockout**
-  - 5 consecutive failures → **30-minute lockout** (requires host restart to clear early)
+### Layer 2 — `sentinel` Failed-Attempt Limit & Lockout (`sentinel/cmd/sentinel/admin.go`)
+Enforce a **global** unauthorized-attempt tracker inside `sentinel` (single-owner service). **Successful rotations do not count toward the limit and reset the failure counter** so legitimate back-to-back rotations are never throttled:
+- **Unauthorized POST window:** max **3 failed/unauthorized attempts per 5 minutes** globally (bad CSRF, bad Origin, invalid or replayed TOTP) → returns `429 Too Many Requests` + `Retry-After`.
+- **Validation failures (after valid TOTP):** return `400` without penalizing the unauthorized-attempt counter (TOTP replay guard still prevents reusing the same 30s code).
+- **Escalating TOTP failure lockout:**
+  - 3 consecutive invalid TOTP checks → **5-minute lockout**
+  - 5 consecutive invalid TOTP checks → **30-minute lockout** (requires host restart to clear early)
   - Emits JSONL audit event `{ event: "secret_admin_lockout", failed_attempts, lock_until }` (never logs input values).
 - **TOTP replay protection:** persist `last_accepted_totp_step` (Unix `timestamp / 30`) so a valid 6-digit code can never be reused within the same 30-second window.
 - **No silent timing oracle:** constant-time compare for TOTP and CSRF token; uniform error message for invalid TOTP.
@@ -134,7 +142,7 @@ Served directly by `sentinel` via Go `html/template` (auto-escaped):
 5. **`docker-compose.yml` + `nginx/nginx.conf` + `sim/entrypoint.sh` + `sentinel/secrets.yaml.example`**:
    - Add `sentinel-admin-net` (`internal: true`) connecting only `nginx` and `sentinel`.
    - Mount `/etc/sunday/secrets/sentinel-rw:/run/secrets-rw` (`65532:65532`, `0700`) and generate `admin_totp_secret` (`0400`, `65532:65532`) in `sim/entrypoint.sh`.
-   - Add `secrets_get_limit` (`6r/m`) and `secrets_post_limit` (`2r/m`, `burst=1`) + `/admin/secrets` location proxying directly to `http://sentinel:8083` with `auth_request /internal/auth/verify`.
+   - Add global `secrets_get_limit` (`3r/m`, `burst=2`) and `secrets_post_limit` (`6r/m`, `burst=3`) + `/admin/secrets` location proxying directly to `http://sentinel:8083` with `auth_request /internal/auth/verify`.
 6. **Docs:** Update `docs/security-sentinel.md`, `docs/architecture.md`, and `README.md` bootstrap checklist (adding `admin_totp_secret` and `sentinel-rw/`).
 
 ---
@@ -143,9 +151,10 @@ Served directly by `sentinel` via Go `html/template` (auto-escaped):
 - `kernel` never receives `/admin/secrets` HTML or `POST` bodies (verified by checking Nginx routing + `kernel` logs + network isolation: `kernel` cannot resolve or connect to `sentinel:8083`).
 - `GET /admin/secrets` never returns secret bytes in HTML, headers, or metadata; `Cache-Control: no-store` and strict `default-src 'none'` CSP are present.
 - Invalid or rate-limited `POST`s return `400`/`403`/`429` without modifying the active secret:
-  - 3rd rapid `POST` hits `429` at Nginx or `sentinel`.
+  - Successful rotations reset the failure counter and do not trip the unauthorized-attempt limit (multiple valid keys can be rotated back-to-back).
   - Reusing the same 30s TOTP code is rejected.
   - 3 consecutive bad TOTP codes trigger a 5-minute lockout; 5 trigger a 30-minute lockout.
+  - Global `GET /admin/secrets` flood hits `429` at Nginx (`3r/m`, `burst=2`).
 - Rotating `openrouter_key` validates against OpenRouter `/key`, takes effect immediately with **zero container restart**, updates the fingerprint, and keeps the previous key scrubbed from error bodies.
 - Adding a brand-new secret entry to `secrets.yaml` automatically renders its rotation card on `/admin/secrets` with no Go code change.
 - All existing and new `sentinel` unit tests pass; `sunday-vm` boots cleanly and rotates a secret end-to-end via `https://localhost:8443/admin/secrets`.
