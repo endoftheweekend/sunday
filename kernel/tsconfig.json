@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "sourceMap": true
   },
-  "include": ["core/**/*.ts", "features/**/*.ts", "ui/**/*.ts", "server.ts"]
+  "include": ["core/**/*.ts", "features/**/*.ts", "ui/**/*.ts", "server.ts", "server.test.ts"]
 }
