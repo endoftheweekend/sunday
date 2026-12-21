@@ -317,6 +317,36 @@ test("runChatTurn rejects empty finish_reason=length responses and deduplicates 
     assert.equal(events.some((e) => e.type === "tool_result" && e.payload.cached === true), true);
     const toolRows = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE role = 'tool'").get() as { n: number };
     assert.equal(Number(toolRows.n), 1);
+
+    let nudgeStep = 0;
+    const nudgeSentinel = {
+      async chatCompletions() {
+        nudgeStep++;
+        if (nudgeStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"content":"Let me first check git status:"}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"All done."}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const nudgeStatus = await runChatTurn(
+      { ...deps, sentinel: nudgeSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 4,
+        signal: new AbortController().signal,
+        emit: () => {},
+      },
+    );
+    assert.equal(nudgeStatus, "completed");
+    assert.equal(nudgeStep, 2);
   } finally {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });
