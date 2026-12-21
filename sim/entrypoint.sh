@@ -25,6 +25,17 @@ sync_repo() {
   if [ -d "$REPO_DIR/templates" ] && [ -z "$(ls -A "$SUNDAY_ROOT/workspace/templates" 2>/dev/null || true)" ]; then
     cp -a "$REPO_DIR/templates/." "$SUNDAY_ROOT/workspace/templates/"
   fi
+  if [ -z "$(ls -A "$SUNDAY_ROOT/workspace/sunday-staging" 2>/dev/null || true)" ]; then
+    cp -a "$SUNDAY_ROOT/repo-image/." "$SUNDAY_ROOT/workspace/sunday-staging/"
+    if [ ! -d "$SUNDAY_ROOT/workspace/sunday-staging/.git" ]; then
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" init -b main --object-format="${SIM_GIT_OBJECT_FORMAT:-sha256}" >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" remote add origin "http://sentinel:8081/v1/github/git/${SIM_CONTROL_OWNER:-sunday-sim}/${SIM_CONTROL_REPO:-sunday}.git" >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" config user.name "sunday-sim" >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" config user.email "sunday@localhost" >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" add . >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" commit -m "seed staging workspace" >/dev/null 2>&1 || true
+    fi
+  fi
   if [ ! -f "$SUNDAY_ROOT/apps/registry.json" ]; then
     echo '{"apps":{}}' > "$SUNDAY_ROOT/apps/registry.json"
   fi
@@ -99,7 +110,7 @@ github_api_base_url: https://api.github.com
 github_git_base_url: https://github.com
 github_org: ${SIM_GITHUB_ORG:-sunday-sim-org}
 control_repo_owner: ${SIM_CONTROL_OWNER:-sunday-sim}
-control_repo_name: sunday
+control_repo_name: ${SIM_CONTROL_REPO:-sunday}
 secrets_dir: /run/secrets
 secrets_rw_dir: /run/secrets-rw
 secrets_config_path: /etc/sentinel/secrets.yaml

@@ -12,7 +12,7 @@ import { SentinelClient } from "./core/clients/sentinel.js";
 import { DeployerClient } from "./core/clients/deployer.js";
 import { loadRegistry } from "./core/registry/index.js";
 import { TurnRunner } from "./core/turns/index.js";
-import { PolicyError } from "./core/policy/index.js";
+import { PolicyError, redactSecrets } from "./core/policy/index.js";
 import { MetricsRangeError, MetricsService, parseMetricsRange } from "./features/metrics.js";
 import { InternalLLMProxy } from "./features/internal-llm.js";
 import { ModelsCatalog } from "./features/models.js";
@@ -41,6 +41,7 @@ export interface KernelConfig {
   docsDir: string;
   appsWorkspaceDir: string;
   stagingDir: string;
+  templatesDir?: string;
   sentinelUrl: string;
   sentinelToken: string;
   deployerUrl: string;
@@ -69,6 +70,7 @@ export function loadKernelConfig(): KernelConfig {
     docsDir: process.env.DOCS_DIR ?? "/srv/sunday/repo/docs",
     appsWorkspaceDir: process.env.APPS_WORKSPACE_DIR ?? "/workspace/apps",
     stagingDir: process.env.STAGING_DIR ?? "/workspace/sunday-staging",
+    templatesDir: process.env.TEMPLATES_DIR ?? "/workspace/templates",
     sentinelUrl: process.env.SENTINEL_URL ?? "http://sentinel:8081",
     sentinelToken: readSecret(process.env.SENTINEL_TOKEN_FILE, process.env.SENTINEL_TOKEN),
     deployerUrl: process.env.DEPLOYER_URL ?? "http://deployer:8082",
@@ -160,8 +162,11 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
     docsDir: cfg.docsDir,
     appsWorkspaceDir: cfg.appsWorkspaceDir,
     stagingDir: cfg.stagingDir,
+    templatesDir: cfg.templatesDir,
     registryPath: cfg.registryPath,
     githubOrg: cfg.githubOrg,
+    sentinelUrl: cfg.sentinelUrl,
+    sentinelToken: cfg.sentinelToken,
   };
   const approvalGraph = buildApprovalGraph(agentDeps);
 
@@ -281,7 +286,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           .prepare("SELECT id, title, model, archived FROM sessions WHERE archived = 0 ORDER BY updated_at DESC")
           .all() as unknown as ChatSessionSummary[];
         const messages = db
-          .prepare("SELECT seq, role, content FROM messages WHERE session_id = ? ORDER BY seq ASC")
+          .prepare("SELECT seq, role, content FROM messages WHERE session_id = ? AND role != 'tool' ORDER BY seq ASC")
           .all(activeSession.id) as unknown as ChatMessageRow[];
         const approvals = db
           .prepare("SELECT id, action_type, target, summary, diff_text, diff_sha256 FROM approvals WHERE session_id = ? AND status = 'pending' ORDER BY created_at ASC")
@@ -464,7 +469,18 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             status: string;
           } | undefined;
         if (!row) return sendJson(res, 404, { error: "approval_not_found" });
-        if (row.status !== "pending") return sendJson(res, 409, { error: "approval_already_decided" });
+        if (approved) {
+          const active = db
+            .prepare("SELECT active_turn_id FROM sessions WHERE id = ?")
+            .get(row.session_id) as { active_turn_id: string | null } | undefined;
+          if (active?.active_turn_id) {
+            return sendJson(res, 409, { error: "turn_in_progress" });
+          }
+        }
+        const claimed = db
+          .prepare("UPDATE approvals SET status = 'executing' WHERE id = ? AND status = 'pending'")
+          .run(approvalId);
+        if (Number(claimed.changes) !== 1) return sendJson(res, 409, { error: "approval_already_decided" });
 
         const proposal: StagedProposal = {
           approvalId: row.id,
@@ -475,8 +491,43 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           diffSha256: row.diff_sha256,
           payload: JSON.parse(row.payload_json) as Record<string, unknown>,
         };
-        const out = await resumeApprovalGraph(approvalGraph, `${row.session_id}:${row.id}`, proposal, approved);
-        return sendJson(res, 200, { ok: true, result: out });
+        const appendApprovalMessage = (text: string): string => {
+          const safe = redactSecrets(text);
+          const seqRow = db
+            .prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM messages WHERE session_id = ?")
+            .get(row.session_id) as { next_seq: number };
+          db.prepare("INSERT INTO messages (id, session_id, seq, role, content) VALUES (?, ?, ?, 'assistant', ?)")
+            .run(crypto.randomUUID(), row.session_id, Number(seqRow.next_seq), safe);
+          return safe;
+        };
+        const formatApprovalResult = (out: Record<string, unknown>): string => {
+          if (!approved) return `Rejected \`${proposal.actionType}\` on \`${proposal.target}\`.`;
+          if (proposal.actionType === "open_pr") {
+            let parsedOut: Record<string, unknown> = out;
+            if (typeof out.assistantText === "string" && out.assistantText.trim()) {
+              try {
+                parsedOut = JSON.parse(out.assistantText) as Record<string, unknown>;
+              } catch {}
+            }
+            const pr = (parsedOut.pr && typeof parsedOut.pr === "object" ? parsedOut.pr : {}) as Record<string, unknown>;
+            const prUrl = typeof pr.html_url === "string" ? pr.html_url : "";
+            const prNum = typeof pr.number === "number" ? ` (#${pr.number})` : "";
+            return prUrl
+              ? `✓ Created PR${prNum} on \`${proposal.target}\`: ${prUrl}`
+              : `✓ Executed \`open_pr\` on \`${proposal.target}\`${prNum}.`;
+          }
+          return `✓ Approved and executed \`${proposal.actionType}\` on \`${proposal.target}\`.`;
+        };
+        try {
+          const out = await resumeApprovalGraph(approvalGraph, `${row.session_id}:${row.id}`, proposal, approved);
+          const message = appendApprovalMessage(formatApprovalResult(out));
+          return sendJson(res, 200, { ok: true, result: out, message });
+        } catch (err) {
+          db.prepare("UPDATE approvals SET status = 'pending' WHERE id = ? AND status = 'executing'").run(approvalId);
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const message = appendApprovalMessage(`✗ Approval failed for \`${proposal.actionType}\` on \`${proposal.target}\`: ${errMsg}`);
+          return sendJson(res, err instanceof PolicyError ? err.statusCode : 500, { error: errMsg, message });
+        }
       }
 
       const appActionMatch = /^\/api\/apps\/([a-z0-9-]+)\/(stop|restart)$/.exec(pathname);

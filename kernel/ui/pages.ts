@@ -195,7 +195,7 @@ export function renderChatPage(opts: {
           </select>
           <span class="badge" x-show="streaming">streaming…</span>
           <button class="btn btn-sm btn-danger" x-show="streaming" @click="stopTurn()">Stop</button>
-          <button class="btn btn-sm" x-show="pausedAtCap" @click="continueTurn()">Continue (+5 steps)</button>
+          <button class="btn btn-sm" x-show="pausedAtCap" :disabled="isBusy" @click="continueTurn()">Continue (+5 steps)</button>
         </div>
         <div class="messages" x-ref="scroller">
           <template x-for="(m, idx) in messages" :key="idx">
@@ -208,6 +208,14 @@ export function renderChatPage(opts: {
             <div class="tile-meta">assistant</div>
             <div x-html="renderMarkdown(liveBuffer)"></div>
           </div>
+          <div class="tool-log" x-show="toolEvents.length > 0">
+            <template x-for="(te, tidx) in toolEvents" :key="tidx">
+              <div class="tool-pill" :class="te.ok === false ? 'tool-pill-err' : ''">
+                <span x-text="te.label"></span>
+              </div>
+            </template>
+          </div>
+          <div class="error-banner" x-show="errorBanner" x-text="errorBanner"></div>
           <template x-for="ap in approvals" :key="ap.id">
             <div class="approval-card">
               <div><strong>Approval required:</strong> <span x-text="ap.action_type + ' → ' + ap.target"></span></div>
@@ -215,8 +223,8 @@ export function renderChatPage(opts: {
               <div class="tile-meta">SHA-256: <code x-text="ap.diff_sha256"></code></div>
               <pre x-text="ap.diff_text"></pre>
               <div style="display:flex;gap:0.5rem">
-                <button class="btn btn-primary btn-sm" @click="decideApproval(ap.id, true)">Approve</button>
-                <button class="btn btn-danger btn-sm" @click="decideApproval(ap.id, false)">Reject</button>
+                <button class="btn btn-primary btn-sm" :disabled="isBusy" @click="decideApproval(ap.id, true)" x-text="decidingApprovalId === ap.id ? 'Working...' : 'Approve'"></button>
+                <button class="btn btn-danger btn-sm" :disabled="isBusy" @click="decideApproval(ap.id, false)">Reject</button>
               </div>
             </div>
           </template>
@@ -224,7 +232,7 @@ export function renderChatPage(opts: {
         <div class="composer">
           <div class="composer-row">
             <textarea x-model="draft" @keydown.meta.enter.prevent="sendMessage()" @keydown.ctrl.enter.prevent="sendMessage()" placeholder="Ask sunday to build, inspect, or deploy..."></textarea>
-            <button class="btn btn-primary" :disabled="streaming" @click="sendMessage()">Send</button>
+            <button class="btn btn-primary" :disabled="isBusy" @click="sendMessage()">Send</button>
           </div>
           <div style="display:flex;gap:0.75rem;align-items:center">
             <input type="file" @change="uploadAttachment($event)" accept="image/*,.pdf,.txt,.md,.json">
@@ -244,13 +252,20 @@ export function renderChatPage(opts: {
           models: [],
           messages: boot.messages || [],
           approvals: boot.approvals || [],
+          decidingApprovalId: "",
           liveBuffer: "",
+          toolEvents: [],
+          errorBanner: "",
           draft: "",
           streaming: false,
+          sending: false,
           pausedAtCap: false,
           statusText: "",
           lastSeq: boot.lastSeq || 0,
           es: null,
+          get isBusy() {
+            return this.streaming || this.sending || Boolean(this.decidingApprovalId);
+          },
           get filteredModels() {
             const q = this.modelQuery.trim().toLowerCase();
             if (!q) return this.models.slice(0, 60);
@@ -301,7 +316,28 @@ export function renderChatPage(opts: {
                 if (data.event_type === "turn_started") {
                   this.streaming = true;
                   this.pausedAtCap = false;
+                  this.errorBanner = "";
+                  this.toolEvents = [];
                   this.liveBuffer = "";
+                } else if (data.event_type === "tool_call") {
+                  const args = data.payload.args || {};
+                  const tgt = data.payload.target || args.path || args.file || args.branch || args.dir || "";
+                  this.toolEvents.push({ label: "→ " + data.payload.name + (tgt ? " " + tgt : ""), ok: null });
+                  this.scrollBottom();
+                } else if (data.event_type === "tool_result") {
+                  const tgt = data.payload.target || "";
+                  this.toolEvents.push({
+                    label: (data.payload.ok ? "✓ " : "✗ ") + data.payload.name + (tgt ? " " + tgt : "") + (data.payload.error ? ": " + data.payload.error : ""),
+                    ok: Boolean(data.payload.ok),
+                  });
+                  this.scrollBottom();
+                } else if (data.event_type === "circuit_breaker") {
+                  const tgt = data.payload.target || "";
+                  this.toolEvents.push({
+                    label: "⚠ circuit breaker on " + data.payload.tool + (tgt ? " " + tgt : "") + ": " + data.payload.error,
+                    ok: false,
+                  });
+                  this.scrollBottom();
                 } else if (data.event_type === "assistant_delta") {
                   this.liveBuffer += data.payload.delta || "";
                   this.scrollBottom();
@@ -331,41 +367,78 @@ export function renderChatPage(opts: {
                   this.statusText = "stopped";
                 } else if (data.event_type === "turn_error") {
                   this.streaming = false;
-                  this.statusText = "error: " + (data.payload.error || "unknown");
+                  const errMsg = String(data.payload.error || "unknown");
+                  this.errorBanner = errMsg;
+                  this.statusText = "error";
                 }
               } catch {}
             };
           },
           async sendMessage() {
             const text = this.draft.trim();
-            if (!text || this.streaming) return;
+            if (!text || this.isBusy) return;
+            this.sending = true;
+            this.errorBanner = "";
             this.draft = "";
             this.messages.push({ seq: 0, role: "user", content: text });
             this.scrollBottom();
-            const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/messages", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ content: text, model: this.model }),
-            });
-            if (!res.ok) this.statusText = "send failed (" + res.status + ")";
+            try {
+              const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/messages", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content: text, model: this.model }),
+              });
+              if (res.ok) {
+                this.streaming = true;
+              } else {
+                this.errorBanner = "send failed (" + res.status + ")";
+              }
+            } finally {
+              this.sending = false;
+            }
           },
           async stopTurn() {
             await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/stop", { method: "POST" });
           },
           async continueTurn() {
+            if (this.isBusy) return;
+            this.sending = true;
             this.pausedAtCap = false;
-            await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/continue", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ model: this.model, extra_steps: 5 }),
-            });
+            this.errorBanner = "";
+            try {
+              const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/continue", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ model: this.model, extra_steps: 5 }),
+              });
+              if (res.ok) {
+                this.streaming = true;
+              } else {
+                this.errorBanner = "continue failed (" + res.status + ")";
+                this.pausedAtCap = true;
+              }
+            } finally {
+              this.sending = false;
+            }
           },
           async decideApproval(id, approved) {
-            const path = approved ? "approve" : "reject";
-            const res = await fetch("/api/approvals/" + encodeURIComponent(id) + "/" + path, { method: "POST" });
-            const data = await res.json().catch(() => ({}));
-            this.approvals = this.approvals.filter((a) => a.id !== id);
-            this.statusText = res.ok ? (approved ? "executed" : "rejected") : ("approval failed: " + (data.error || res.status));
+            if (this.isBusy) return;
+            this.decidingApprovalId = id;
+            try {
+              const path = approved ? "approve" : "reject";
+              const res = await fetch("/api/approvals/" + encodeURIComponent(id) + "/" + path, { method: "POST" });
+              const data = await res.json().catch(() => ({}));
+              if (res.ok || res.status === 404 || data.error === "approval_already_decided") {
+                this.approvals = this.approvals.filter((a) => a.id !== id);
+              }
+              if (data.message) {
+                this.messages.push({ seq: 0, role: "assistant", content: data.message });
+                this.scrollBottom();
+              }
+              this.statusText = res.ok ? (approved ? "executed" : "rejected") : ("approval failed: " + (data.error || res.status));
+            } finally {
+              this.decidingApprovalId = "";
+            }
           },
           async uploadAttachment(ev) {
             const file = ev.target.files?.[0];
