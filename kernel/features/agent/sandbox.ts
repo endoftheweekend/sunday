@@ -181,6 +181,7 @@ async function runGit(
   args: string[],
   cfg: SandboxConfig,
   withSentinelAuth = false,
+  trimOutput = true,
 ): Promise<string> {
   const baseArgs = ["-c", "core.hooksPath=/dev/null"];
   const env: NodeJS.ProcessEnv = {
@@ -206,8 +207,9 @@ async function runGit(
       timeout: 60_000,
       maxBuffer: 2 * 1024 * 1024,
     });
-    const combined = (stdout + (stderr ? `\n${stderr}` : "")).trim();
-    return redactSecrets(combined, [cfg.sentinelToken]).slice(0, MAX_GIT_OUTPUT);
+    const combined = stdout + (stderr ? `\n${stderr}` : "");
+    const out = trimOutput ? combined.trim() : combined;
+    return redactSecrets(out, [cfg.sentinelToken]).slice(0, MAX_GIT_OUTPUT);
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; message?: string };
     const msg = redactSecrets(e.stderr || e.stdout || e.message || "git_failed", [cfg.sentinelToken]);
@@ -285,9 +287,11 @@ export async function gitCommitSafe(
   if (!cleanMsg) throw new PolicyError("empty_commit_message", 400);
 
   const dir = resolveScopeRoot(cfg, scope, appName);
-  const statusOut = await runGit(dir, ["status", "--porcelain"], cfg, false);
+  // Keep raw leading status space so ' M kernel/...' does not lose its first filename character.
+  const statusOut = await runGit(dir, ["status", "--porcelain"], cfg, false, false);
   const changedFiles = statusOut
     .split(/\r?\n/)
+    .filter((line) => line.length >= 4)
     .map((line) => line.slice(3).trim())
     .filter(Boolean)
     .map((f) => (f.includes(" -> ") ? f.split(" -> ").pop()! : f));

@@ -226,6 +226,10 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     const commitRes = await gitCommitSafe(sbCfg, "staging", "ui tweak");
     assert.match(commitRes, /feat\/ui-tweak|ui tweak/);
 
+    fs.writeFileSync(path.join(root, "kernel/ui/view.ts"), "export const VIEW_OK = false;\n");
+    const modCommitRes = await gitCommitSafe(sbCfg, "staging", "modify tracked ui file");
+    assert.match(modCommitRes, /modify tracked ui file/);
+
     const db = openDatabase(":memory:");
     db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Cont')").run();
     db.prepare("INSERT INTO messages (id, session_id, seq, role, content, tool_name) VALUES ('t1', 's1', 1, 'tool', 'Tool result (list_files): ok', 'list_files')").run();
