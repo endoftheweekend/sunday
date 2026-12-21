@@ -23,6 +23,7 @@ import {
   editSandboxFile,
   gitCheckoutBranch,
   gitCommitSafe,
+  gitLog,
   listSandboxFiles,
   readSandboxFile,
   searchSandboxCode,
@@ -239,6 +240,11 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     assert.match(fs.readFileSync(path.join(root, "kernel/ui/view.ts"), "utf8"), /VIEW_OK = false/);
     const modCommitRes = await gitCommitSafe(sbCfg, "staging", "modify tracked ui file");
     assert.match(modCommitRes, /modify tracked ui file/);
+
+    const logRes = await gitLog(sbCfg, "staging", 2);
+    assert.match(logRes, /modify tracked ui file/);
+    assert.match(logRes, /ui tweak/);
+    assert.equal(logRes.trim().split("\n").length, 2);
 
     const db = openDatabase(":memory:");
     db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Cont')").run();

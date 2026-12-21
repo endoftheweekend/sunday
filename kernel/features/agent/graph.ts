@@ -20,6 +20,7 @@ import {
   gitCloneViaSentinel,
   gitCommitSafe,
   gitDiff,
+  gitLog,
   gitPushBranchViaSentinel,
   gitStatus,
   listSandboxFiles,
@@ -478,6 +479,22 @@ const TOOL_SCHEMAS = [
   {
     type: "function",
     function: {
+      name: "git_log",
+      description: "Show recent git commit history (--oneline --decorate) in staging or an app repo.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["staging", "app"] },
+          app_name: { type: "string" },
+          max_count: { type: "number" },
+        },
+        required: ["scope"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "git_commit",
       description: "Commit policy-allowed changes on the current branch (blocks Frozen Core and secret files).",
       parameters: {
@@ -601,6 +618,8 @@ async function executeSafeTool(
       return await gitStatus(sb, scope, appName);
     case "git_diff":
       return await gitDiff(sb, scope, appName);
+    case "git_log":
+      return await gitLog(sb, scope, Number(args.max_count ?? 20), appName);
     case "git_commit":
       return await gitCommitSafe(sb, scope, String(args.message ?? ""), appName);
     default:
@@ -715,6 +734,7 @@ const READ_ONLY_TOOLS = new Set([
   "search_code",
   "git_status",
   "git_diff",
+  "git_log",
 ]);
 
 function stableToolKey(name: string, args: Record<string, unknown>): string {

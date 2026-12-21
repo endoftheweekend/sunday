@@ -310,6 +310,17 @@ export async function gitDiff(cfg: SandboxConfig, scope: SandboxScope, appName?:
   return runGit(dir, ["diff"], cfg, false);
 }
 
+export async function gitLog(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  maxCount = 20,
+  appName?: string,
+): Promise<string> {
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  const n = Math.max(1, Math.min(100, Math.floor(Number(maxCount) || 20)));
+  return runGit(dir, ["log", "-n", String(n), "--oneline", "--decorate"], cfg, false);
+}
+
 export async function gitCommitSafe(
   cfg: SandboxConfig,
   scope: SandboxScope,
