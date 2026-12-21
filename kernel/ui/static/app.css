@@ -258,6 +258,21 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .composer-row { display: flex; gap: 0.6rem; align-items: flex-end; }
 .composer textarea { flex: 1; min-height: 54px; max-height: 200px; resize: vertical; }
 .error-banner { color: var(--danger); font-size: 0.9rem; }
+.tool-log { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.25rem 0; }
+.tool-pill {
+  font-size: 0.78rem;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  padding: 0.18rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-pill-err { border-color: var(--danger); color: var(--danger); }
 
 @media (max-width: 760px) {
   .chat-layout { grid-template-columns: 1fr; }

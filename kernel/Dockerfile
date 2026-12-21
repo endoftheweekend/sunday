@@ -12,8 +12,9 @@ RUN npm run build
 FROM --platform=linux/arm64 node:24-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
-RUN addgroup -S -g 10001 sunday && adduser -S -u 10001 -G sunday sunday \
-    && mkdir -p /data/uploads && chown -R sunday:sunday /data
+RUN apk add --no-cache git \
+    && addgroup -S -g 10001 sunday && adduser -S -u 10001 -G sunday sunday \
+    && mkdir -p /data/uploads /data/db && chown -R sunday:sunday /data
 COPY --from=builder --chown=sunday:sunday /app/package.json ./
 COPY --from=builder --chown=sunday:sunday /app/node_modules ./node_modules
 COPY --from=builder --chown=sunday:sunday /app/dist ./dist

@@ -8,13 +8,28 @@ import { PolicyError } from "../../core/policy/index.js";
 import type { SentinelClient } from "../../core/clients/sentinel.js";
 import type { DeployerClient } from "../../core/clients/deployer.js";
 import {
+  assembleContext,
   buildApprovalGraph,
+  callModelStreaming,
   createApprovalRecord,
   executeApprovedProposal,
+  recordChatUsage,
   resumeApprovalGraph,
+  runChatTurn,
   searchHistoryFts,
   triageDocs,
 } from "./graph.js";
+import {
+  editSandboxFile,
+  gitCheckoutBranch,
+  gitCommitSafe,
+  gitFetchViaSentinel,
+  gitLog,
+  listSandboxFiles,
+  readSandboxFile,
+  searchSandboxCode,
+} from "./sandbox.js";
+import { execFileSync } from "node:child_process";
 
 test("triageDocs reads only first 2 lines and FTS5 searchHistory recalls messages", () => {
   const docsDir = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-docs-"));
@@ -104,5 +119,336 @@ test("LangGraph approval interrupt executes side effects once and rejects tamper
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("callModelStreaming separates parallel tool calls by index and parses usage", async () => {
+  const sseBody = [
+    `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"triage_","arguments":"{"}}]}}]}`,
+    `data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"list_","arguments":"{"}}]}}]}`,
+    `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"docs","arguments":"}"}}]}}]}`,
+    `data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"apps","arguments":"}"}}]}}]}`,
+    `data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"cost":0.05}}`,
+    `data: [DONE]`,
+  ].join("\n\n") + "\n\n";
+
+  const fakeSentinel = {
+    async chatCompletions(body: Record<string, unknown>) {
+      assert.equal(body.max_tokens, 4096);
+      assert.deepEqual(body.stream_options, { include_usage: true });
+      return new Response(sseBody, { status: 200, headers: { "content-type": "text/event-stream" } });
+    },
+  } as unknown as SentinelClient;
+
+  const out = await callModelStreaming(
+    fakeSentinel,
+    "nvidia/test:free",
+    [{ role: "user", content: "hi" }],
+    new AbortController().signal,
+    () => {},
+    4096,
+  );
+  assert.equal(out.toolCalls.length, 2);
+  assert.equal(out.toolCalls[0]!.name, "triage_docs");
+  assert.equal(out.toolCalls[1]!.name, "list_apps");
+  assert.equal(out.usage.promptTokens, 120);
+  assert.equal(out.usage.completionTokens, 30);
+
+  const db = openDatabase(":memory:");
+  recordChatUsage(db, "nvidia/test:free", out.usage);
+  const row = db.prepare("SELECT app_name, prompt_tokens, completion_tokens, cost_usd FROM llm_usage").get() as {
+    app_name: string;
+    prompt_tokens: number;
+    completion_tokens: number;
+    cost_usd: number;
+  };
+  assert.equal(row.app_name, "kernel-chat");
+  assert.equal(row.prompt_tokens, 120);
+  assert.equal(row.completion_tokens, 30);
+  assert.equal(row.cost_usd, 0);
+  db.close();
+});
+
+test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks unsafe git ops", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-sandbox-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-sb-out-"));
+  try {
+    fs.mkdirSync(path.join(root, "kernel/core"), { recursive: true });
+    fs.mkdirSync(path.join(root, "kernel/ui"), { recursive: true });
+    fs.writeFileSync(path.join(root, "kernel/core/auth.ts"), "export const AUTH_OK = true;\n");
+    fs.writeFileSync(path.join(root, "kernel/ui/view.ts"), "export const VIEW_OK = true;\n");
+    fs.writeFileSync(path.join(root, ".env"), "API_KEY=AUTH_OK\n");
+    fs.writeFileSync(path.join(root, "routes.yaml"), "openrouter_key: AUTH_OK\n");
+    fs.writeFileSync(path.join(root, "key.pem"), "AUTH_OK\n");
+    fs.writeFileSync(path.join(outside, "nope.txt"), "secret");
+    fs.symlinkSync(outside, path.join(root, "escape"));
+
+    const files = listSandboxFiles(root);
+    assert.deepEqual(files, ["kernel/core/auth.ts", "kernel/ui/view.ts"]);
+
+    const frozen = readSandboxFile(root, "kernel/core/auth.ts");
+    assert.match(frozen.content, /AUTH_OK/);
+    assert.throws(() => readSandboxFile(root, ".env"), PolicyError);
+    assert.throws(() => readSandboxFile(root, "routes.yaml"), PolicyError);
+    assert.throws(() => readSandboxFile(root, "key.pem"), PolicyError);
+    assert.throws(() => readSandboxFile(root, "../nope.txt"), PolicyError);
+    assert.throws(() => readSandboxFile(root, "escape/nope.txt"), PolicyError);
+
+    const hits = searchSandboxCode(root, "AUTH_OK");
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0]!.path, "kernel/core/auth.ts");
+
+    execFileSync("git", ["init", "-b", "main"], { cwd: root });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: root });
+    execFileSync("git", ["config", "user.email", "t@localhost"], { cwd: root });
+    execFileSync("git", ["add", "kernel/core/auth.ts"], { cwd: root });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: root });
+
+    const sbCfg = {
+      appsWorkspaceDir: root,
+      stagingDir: root,
+      templatesDir: root,
+      sentinelUrl: "http://127.0.0.1:9",
+      sentinelToken: "tok",
+    };
+
+    await assert.rejects(() => gitCheckoutBranch(sbCfg, "staging", "main"), PolicyError);
+    await assert.rejects(() => gitCheckoutBranch(sbCfg, "staging", "--orphan"), PolicyError);
+    await gitCheckoutBranch(sbCfg, "staging", "feat/ui-tweak");
+
+    fs.writeFileSync(path.join(root, "kernel/core/auth.ts"), "export const AUTH_OK = false;\n");
+    await assert.rejects(() => gitCommitSafe(sbCfg, "staging", "bad edit"), PolicyError);
+    fs.writeFileSync(path.join(root, "kernel/core/auth.ts"), "export const AUTH_OK = true;\n");
+
+    await assert.rejects(() => gitCommitSafe(sbCfg, "staging", "leak env"), /secret_file_commit_blocked/);
+    fs.rmSync(path.join(root, ".env"));
+    fs.rmSync(path.join(root, "routes.yaml"));
+    fs.rmSync(path.join(root, "key.pem"));
+    fs.rmSync(path.join(root, "escape"));
+
+    const commitRes = await gitCommitSafe(sbCfg, "staging", "ui tweak");
+    assert.match(commitRes, /feat\/ui-tweak|ui tweak/);
+
+    assert.throws(
+      () => editSandboxFile(root, "staging", "kernel/core/auth.ts", "AUTH_OK = true", "AUTH_OK = false"),
+      PolicyError,
+    );
+    assert.throws(
+      () => editSandboxFile(root, "staging", "kernel/ui/view.ts", "MISSING", "X"),
+      PolicyError,
+    );
+    editSandboxFile(root, "staging", "kernel/ui/view.ts", "VIEW_OK = true", "VIEW_OK = false");
+    assert.match(fs.readFileSync(path.join(root, "kernel/ui/view.ts"), "utf8"), /VIEW_OK = false/);
+    const modCommitRes = await gitCommitSafe(sbCfg, "staging", "modify tracked ui file");
+    assert.match(modCommitRes, /modify tracked ui file/);
+
+    const logRes = await gitLog(sbCfg, "staging", 2);
+    assert.match(logRes, /modify tracked ui file/);
+    assert.match(logRes, /ui tweak/);
+    assert.equal(logRes.trim().split("\n").length, 2);
+
+    await assert.rejects(() => gitFetchViaSentinel(sbCfg, "templates"), PolicyError);
+
+    const db = openDatabase(":memory:");
+    db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Cont')").run();
+    db.prepare("INSERT INTO messages (id, session_id, seq, role, content, tool_name) VALUES ('t1', 's1', 1, 'tool', 'Tool result (list_files): ok', 'list_files')").run();
+    const ctx = assembleContext(db, "s1");
+    assert.equal(ctx.some((m) => m.content.includes("list_files")), true);
+    db.close();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("runChatTurn rejects empty finish_reason=length responses and deduplicates repeated reads", async () => {
+  const db = openDatabase(":memory:");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-loop-"));
+  try {
+    db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Loop')").run();
+    db.prepare("INSERT INTO turns (id, session_id, status, model) VALUES ('t1', 's1', 'running', 'm:free')").run();
+    fs.writeFileSync(path.join(tmp, "note.txt"), "hello world\n");
+
+    const emptySentinel = {
+      async chatCompletions() {
+        return new Response(
+          `data: {"choices":[{"delta":{"content":""},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+
+    const deps = {
+      db,
+      sentinel: emptySentinel,
+      deployer: {} as unknown as DeployerClient,
+      docsDir: tmp,
+      appsWorkspaceDir: tmp,
+      stagingDir: tmp,
+      registryPath: path.join(tmp, "registry.json"),
+    };
+
+    await assert.rejects(
+      () =>
+        runChatTurn(deps, {
+          sessionId: "s1",
+          turnId: "t1",
+          model: "m:free",
+          stepLimit: 3,
+          signal: new AbortController().signal,
+          emit: () => {},
+        }),
+      /model_empty_response \(finish_reason=length\)/,
+    );
+    const blankCount = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE role = 'assistant'").get() as { n: number };
+    assert.equal(Number(blankCount.n), 0);
+
+    let callNum = 0;
+    const dupSentinel = {
+      async chatCompletions() {
+        callNum++;
+        if (callNum <= 2) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c${callNum}","function":{"name":"read_file","arguments":"{\\"scope\\":\\"staging\\",\\"path\\":\\"note.txt\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+
+    const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const status = await runChatTurn(
+      { ...deps, sentinel: dupSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 4,
+        signal: new AbortController().signal,
+        emit: (type, payload) => events.push({ type, payload }),
+      },
+    );
+    assert.equal(status, "completed");
+    assert.equal(events.some((e) => e.type === "tool_result" && e.payload.cached === true), true);
+    const toolRows = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE role = 'tool'").get() as { n: number };
+    assert.equal(Number(toolRows.n), 1);
+
+    let nudgeStep = 0;
+    const nudgeSentinel = {
+      async chatCompletions() {
+        nudgeStep++;
+        if (nudgeStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"content":"Let me first check git status:"}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"All done."}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const nudgeStatus = await runChatTurn(
+      { ...deps, sentinel: nudgeSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 4,
+        signal: new AbortController().signal,
+        emit: () => {},
+      },
+    );
+    assert.equal(nudgeStatus, "completed");
+    assert.equal(nudgeStep, 2);
+
+    let cbStep = 0;
+    const cbSentinel = {
+      async chatCompletions() {
+        cbStep++;
+        if (cbStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"e1","function":{"name":"edit_workspace_file","arguments":"{\\"scope\\":\\"staging\\",\\"path\\":\\"kernel/ui/note.ts\\",\\"target\\":\\"A\\",\\"replacement\\":\\"B\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (cbStep === 2) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"e2","function":{"name":"edit_workspace_file","arguments":"{\\"scope\\":\\"staging\\",\\"path\\":\\"kernel/ui/note.ts\\",\\"target\\":\\"DIFFERENT\\",\\"replacement\\":\\"B\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"recovered"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    fs.mkdirSync(path.join(tmp, "kernel/ui"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "kernel/ui/note.ts"), "export const x = 1;\n");
+    const cbEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const cbStatus = await runChatTurn(
+      { ...deps, sentinel: cbSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 4,
+        signal: new AbortController().signal,
+        emit: (type, payload) => cbEvents.push({ type, payload }),
+      },
+    );
+    assert.equal(cbStatus, "completed");
+    assert.equal(cbEvents.some((e) => e.type === "circuit_breaker"), false);
+    assert.equal(cbEvents.some((e) => e.type === "tool_call" && e.payload.target === "kernel/ui/note.ts"), true);
+    assert.equal(cbEvents.some((e) => e.type === "tool_result" && e.payload.target === "kernel/ui/note.ts"), true);
+
+    let prStep = 0;
+    const prSentinel = {
+      async chatCompletions() {
+        prStep++;
+        if (prStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"p1","function":{"name":"propose_action","arguments":"{\\"action_type\\":\\"open_pr\\",\\"target\\":\\"main\\",\\"summary\\":\\"test\\",\\"diff_text\\":\\"diff\\",\\"payload\\":{}}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"retrying with payload"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const prEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const prStatus = await runChatTurn(
+      { ...deps, sentinel: prSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 3,
+        signal: new AbortController().signal,
+        emit: (type, payload) => prEvents.push({ type, payload }),
+      },
+    );
+    assert.equal(prStatus, "completed");
+    assert.equal(prEvents.some((e) => e.type === "approval_required"), false);
+    assert.equal(
+      prEvents.some(
+        (e) =>
+          e.type === "tool_result" &&
+          e.payload.ok === false &&
+          String(e.payload.error ?? "").includes("payload.owner"),
+      ),
+      true,
+    );
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
