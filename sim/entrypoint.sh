@@ -28,7 +28,7 @@ sync_repo() {
   if [ -z "$(ls -A "$SUNDAY_ROOT/workspace/sunday-staging" 2>/dev/null || true)" ]; then
     cp -a "$SUNDAY_ROOT/repo-image/." "$SUNDAY_ROOT/workspace/sunday-staging/"
     if [ ! -d "$SUNDAY_ROOT/workspace/sunday-staging/.git" ]; then
-      git -C "$SUNDAY_ROOT/workspace/sunday-staging" init -b main >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" init -b main --object-format="${SIM_GIT_OBJECT_FORMAT:-sha256}" >/dev/null 2>&1 || true
       git -C "$SUNDAY_ROOT/workspace/sunday-staging" remote add origin "http://sentinel:8081/v1/github/git/${SIM_CONTROL_OWNER:-sunday-sim}/${SIM_CONTROL_REPO:-sunday}.git" >/dev/null 2>&1 || true
       git -C "$SUNDAY_ROOT/workspace/sunday-staging" config user.name "sunday-sim" >/dev/null 2>&1 || true
       git -C "$SUNDAY_ROOT/workspace/sunday-staging" config user.email "sunday@localhost" >/dev/null 2>&1 || true
