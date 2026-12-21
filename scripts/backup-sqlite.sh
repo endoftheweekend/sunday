@@ -27,7 +27,9 @@ snapshot_db() {
   fi
 }
 
-if [ -f "$DATA_DIR/kernel.sqlite" ]; then
+if [ -f "$DATA_DIR/db/kernel.sqlite" ]; then
+  snapshot_db "$DATA_DIR/db/kernel.sqlite" "kernel"
+elif [ -f "$DATA_DIR/kernel.sqlite" ]; then
   snapshot_db "$DATA_DIR/kernel.sqlite" "kernel"
 fi
 

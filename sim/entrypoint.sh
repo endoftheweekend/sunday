@@ -29,6 +29,7 @@ sync_repo() {
     echo '{"apps":{}}' > "$SUNDAY_ROOT/apps/registry.json"
   fi
   mkdir -p \
+    "$SUNDAY_ROOT/data/db" \
     "$SUNDAY_ROOT/data/uploads" \
     "$SUNDAY_ROOT/data/backups" \
     "$SUNDAY_ROOT/data/apps" \
@@ -124,10 +125,11 @@ EOF
     chmod 0600 "$CERT_DIR/privkey.pem"
   fi
 
-  if [ ! -f "$SUNDAY_ROOT/data/kernel.sqlite" ]; then
-    touch "$SUNDAY_ROOT/data/kernel.sqlite"
+  mkdir -p "$SUNDAY_ROOT/data/db"
+  if [ -f "$SUNDAY_ROOT/data/kernel.sqlite" ] && [ ! -f "$SUNDAY_ROOT/data/db/kernel.sqlite" ]; then
+    mv "$SUNDAY_ROOT/data/kernel.sqlite" "$SUNDAY_ROOT/data/db/kernel.sqlite"
   fi
-  chown -R 10001:10001 "$SUNDAY_ROOT/data/kernel.sqlite" "$SUNDAY_ROOT/data/uploads" "$SUNDAY_ROOT/apps/registry.json" "$SUNDAY_ROOT/workspace/apps" "$SUNDAY_ROOT/workspace/sunday-staging"
+  chown -R 10001:10001 "$SUNDAY_ROOT/data/db" "$SUNDAY_ROOT/data/uploads" "$SUNDAY_ROOT/apps/registry.json" "$SUNDAY_ROOT/workspace/apps" "$SUNDAY_ROOT/workspace/sunday-staging"
   chown -R 65532:65532 "$SUNDAY_ROOT/data/sentinel-logs"
 }
 

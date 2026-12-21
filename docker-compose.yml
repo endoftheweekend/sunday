@@ -112,7 +112,7 @@ services:
     environment:
       NODE_ENV: "production"
       PORT: "3000"
-      DB_PATH: "/data/kernel.sqlite"
+      DB_PATH: "/data/db/kernel.sqlite"
       UPLOADS_DIR: "/data/uploads"
       REGISTRY_PATH: "/srv/sunday/apps/registry.json"
       DOCS_DIR: "/srv/sunday/repo/docs"
@@ -128,7 +128,7 @@ services:
       HOST_PROC_DIR: "/host/proc"
       HOST_ROOT_DIR: "/host/root"
     volumes:
-      - /srv/sunday/data/kernel.sqlite:/data/kernel.sqlite
+      - /srv/sunday/data/db:/data/db
       - /srv/sunday/data/uploads:/data/uploads
       - /srv/sunday/apps/registry.json:/srv/sunday/apps/registry.json
       - /srv/sunday/repo/docs:/srv/sunday/repo/docs:ro
