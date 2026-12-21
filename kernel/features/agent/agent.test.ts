@@ -357,6 +357,47 @@ test("runChatTurn rejects empty finish_reason=length responses and deduplicates 
     );
     assert.equal(nudgeStatus, "completed");
     assert.equal(nudgeStep, 2);
+
+    let cbStep = 0;
+    const cbSentinel = {
+      async chatCompletions() {
+        cbStep++;
+        if (cbStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"e1","function":{"name":"edit_workspace_file","arguments":"{\\"scope\\":\\"staging\\",\\"path\\":\\"kernel/ui/note.ts\\",\\"target\\":\\"A\\",\\"replacement\\":\\"B\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (cbStep === 2) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"e2","function":{"name":"edit_workspace_file","arguments":"{\\"scope\\":\\"staging\\",\\"path\\":\\"kernel/ui/note.ts\\",\\"target\\":\\"DIFFERENT\\",\\"replacement\\":\\"B\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"recovered"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    fs.mkdirSync(path.join(tmp, "kernel/ui"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "kernel/ui/note.ts"), "export const x = 1;\n");
+    const cbEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const cbStatus = await runChatTurn(
+      { ...deps, sentinel: cbSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 4,
+        signal: new AbortController().signal,
+        emit: (type, payload) => cbEvents.push({ type, payload }),
+      },
+    );
+    assert.equal(cbStatus, "completed");
+    assert.equal(cbEvents.some((e) => e.type === "circuit_breaker"), false);
+    assert.equal(cbEvents.some((e) => e.type === "tool_call" && e.payload.target === "kernel/ui/note.ts"), true);
+    assert.equal(cbEvents.some((e) => e.type === "tool_result" && e.payload.target === "kernel/ui/note.ts"), true);
   } finally {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });

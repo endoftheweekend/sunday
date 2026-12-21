@@ -711,6 +711,22 @@ function stableToolKey(name: string, args: Record<string, unknown>): string {
   return `${name}:${JSON.stringify(normalized)}`;
 }
 
+function toolDisplayTarget(args: Record<string, unknown>): string {
+  for (const key of ["path", "file", "branch", "dir", "repo"]) {
+    const v = args[key];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return "";
+}
+
+function circuitBreakerSig(name: string, args: Record<string, unknown>, msg: string): string {
+  const target = typeof args.target === "string" ? args.target : "";
+  const filePath = toolDisplayTarget(args);
+  if (!target && !filePath) return `${name}:${msg}`;
+  const targetHash = target ? crypto.createHash("sha256").update(target).digest("hex").slice(0, 12) : "";
+  return `${name}:${filePath}:${targetHash}:${msg}`;
+}
+
 function persistToolSummary(db: KernelDB, sessionId: string, toolName: string, callId: string, text: string): void {
   const seq = nextMessageSeq(db, sessionId);
   const safe = redactSecrets(text).slice(0, 16_000);
@@ -817,7 +833,8 @@ export async function runChatTurn(
     }
 
     for (const tc of out.toolCalls) {
-      opts.emit("tool_call", { name: tc.name, args: tc.args });
+      const displayTarget = toolDisplayTarget(tc.args);
+      opts.emit("tool_call", { name: tc.name, args: tc.args, ...(displayTarget ? { target: displayTarget } : {}) });
 
       if (tc.name === "propose_action") {
         const proposal = createApprovalRecord(deps.db, opts.sessionId, opts.turnId, {
@@ -844,7 +861,7 @@ export async function runChatTurn(
         if (readCache.has(key)) {
           const note = `Tool notice (${tc.name}): already read with identical arguments earlier in this turn; reuse that output and proceed.`;
           promptMessages.push({ role: "user", content: note });
-          opts.emit("tool_result", { name: tc.name, ok: true, cached: true });
+          opts.emit("tool_result", { name: tc.name, ok: true, cached: true, ...(displayTarget ? { target: displayTarget } : {}) });
           continue;
         }
         readCache.add(key);
@@ -860,13 +877,13 @@ export async function runChatTurn(
         const summary = `Tool result (${tc.name}):\n${toolResult}`;
         persistToolSummary(deps.db, opts.sessionId, tc.name, tc.id, summary);
         promptMessages.push({ role: "user", content: summary });
-        opts.emit("tool_result", { name: tc.name, ok: true });
+        opts.emit("tool_result", { name: tc.name, ok: true, ...(displayTarget ? { target: displayTarget } : {}) });
       } catch (err) {
         if (READ_ONLY_TOOLS.has(tc.name)) {
           readCache.delete(stableToolKey(tc.name, tc.args));
         }
         const msg = err instanceof Error ? err.message : String(err);
-        const sig = `${tc.name}:${msg}`;
+        const sig = circuitBreakerSig(tc.name, tc.args, msg);
         if (sig === lastError) {
           repeatErrors++;
         } else {
@@ -875,9 +892,9 @@ export async function runChatTurn(
         }
         const errSummary = `Tool error (${tc.name}): ${msg}`;
         persistToolSummary(deps.db, opts.sessionId, tc.name, tc.id, errSummary);
-        opts.emit("tool_result", { name: tc.name, ok: false, error: msg });
+        opts.emit("tool_result", { name: tc.name, ok: false, error: msg, ...(displayTarget ? { target: displayTarget } : {}) });
         if (repeatErrors >= 2) {
-          opts.emit("circuit_breaker", { tool: tc.name, error: msg });
+          opts.emit("circuit_breaker", { tool: tc.name, error: msg, ...(displayTarget ? { target: displayTarget } : {}) });
           return "paused_at_cap";
         }
         promptMessages.push({ role: "user", content: errSummary });

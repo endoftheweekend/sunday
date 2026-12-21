@@ -316,17 +316,21 @@ export function renderChatPage(opts: {
                   this.toolEvents = [];
                   this.liveBuffer = "";
                 } else if (data.event_type === "tool_call") {
-                  this.toolEvents.push({ label: "→ " + data.payload.name, ok: null });
+                  const args = data.payload.args || {};
+                  const tgt = data.payload.target || args.path || args.file || args.branch || args.dir || "";
+                  this.toolEvents.push({ label: "→ " + data.payload.name + (tgt ? " " + tgt : ""), ok: null });
                   this.scrollBottom();
                 } else if (data.event_type === "tool_result") {
+                  const tgt = data.payload.target || "";
                   this.toolEvents.push({
-                    label: (data.payload.ok ? "✓ " : "✗ ") + data.payload.name + (data.payload.error ? ": " + data.payload.error : ""),
+                    label: (data.payload.ok ? "✓ " : "✗ ") + data.payload.name + (tgt ? " " + tgt : "") + (data.payload.error ? ": " + data.payload.error : ""),
                     ok: Boolean(data.payload.ok),
                   });
                   this.scrollBottom();
                 } else if (data.event_type === "circuit_breaker") {
+                  const tgt = data.payload.target || "";
                   this.toolEvents.push({
-                    label: "⚠ circuit breaker on " + data.payload.tool + ": " + data.payload.error,
+                    label: "⚠ circuit breaker on " + data.payload.tool + (tgt ? " " + tgt : "") + ": " + data.payload.error,
                     ok: false,
                   });
                   this.scrollBottom();
