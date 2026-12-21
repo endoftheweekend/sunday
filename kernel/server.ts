@@ -353,7 +353,8 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             }
           }
         }
-        const defaultMaxTokens = Math.min(65536, Math.max(256, Math.floor(Number(process.env.CHAT_MAX_TOKENS ?? "8192") || 8192)));
+        const rawDefaultMax = Number(process.env.CHAT_MAX_TOKENS ?? "8192");
+        const defaultMaxTokens = Number.isFinite(rawDefaultMax) && rawDefaultMax > 0 ? Math.floor(rawDefaultMax) : 8192;
         return sendHtml(
           res,
           200,
@@ -473,7 +474,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           const rawMaxTokens = Number(body.max_tokens);
           const maxTokens =
             Number.isFinite(rawMaxTokens) && rawMaxTokens > 0
-              ? Math.min(65536, Math.max(256, Math.floor(rawMaxTokens)))
+              ? Math.floor(rawMaxTokens)
               : undefined;
           db.prepare("UPDATE sessions SET model = ?, updated_at = datetime('now') WHERE id = ?").run(model, sessionId);
 

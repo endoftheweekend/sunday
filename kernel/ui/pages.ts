@@ -217,9 +217,9 @@ export function renderChatPage(opts: {
               <option :value="m.id" x-text="formatModelLabel(m)"></option>
             </template>
           </select>
-          <label class="tile-meta" style="display:flex;gap:0.35rem;align-items:center" title="Output token cap sent to OpenRouter (256–65536)">
+          <label class="tile-meta" style="display:flex;gap:0.35rem;align-items:center" title="Output token cap sent to OpenRouter">
             <span>Max tokens</span>
-            <input type="number" min="256" max="65536" step="256" x-model.number="maxTokens" @change="saveMaxTokens()" style="width:92px">
+            <input type="number" min="1" step="256" x-model.number="maxTokens" @change="saveMaxTokens()" style="width:92px">
           </label>
           <span class="badge" x-show="streaming">streaming…</span>
           <button class="btn btn-sm btn-danger" x-show="streaming" @click="stopTurn()">Stop</button>
@@ -279,8 +279,8 @@ export function renderChatPage(opts: {
           maxTokens: (() => {
             const saved = Number(localStorage.getItem("sunday.maxTokens") || 0);
             const fallback = Number(boot.maxTokens || 8192);
-            const val = Number.isFinite(saved) && saved >= 256 ? saved : fallback;
-            return Math.min(65536, Math.max(256, Math.floor(val)));
+            const val = Number.isFinite(saved) && saved > 0 ? saved : fallback;
+            return Math.max(1, Math.floor(val));
           })(),
           modelQuery: "",
           models: [],
@@ -409,7 +409,8 @@ export function renderChatPage(opts: {
             };
           },
           saveMaxTokens() {
-            const v = Math.min(65536, Math.max(256, Math.floor(Number(this.maxTokens) || 8192)));
+            const raw = Number(this.maxTokens);
+            const v = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 8192;
             this.maxTokens = v;
             try { localStorage.setItem("sunday.maxTokens", String(v)); } catch {}
           },
