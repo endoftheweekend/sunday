@@ -354,7 +354,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           }
         }
         const rawDefaultMax = Number(process.env.CHAT_MAX_TOKENS ?? "8192");
-        const defaultMaxTokens = Number.isFinite(rawDefaultMax) && rawDefaultMax > 0 ? Math.floor(rawDefaultMax) : 8192;
+        const defaultMaxTokens = Number.isFinite(rawDefaultMax) && rawDefaultMax >= 0 ? Math.floor(rawDefaultMax) : 8192;
         return sendHtml(
           res,
           200,
@@ -473,7 +473,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           const model = body.model ?? "openrouter/auto";
           const rawMaxTokens = Number(body.max_tokens);
           const maxTokens =
-            Number.isFinite(rawMaxTokens) && rawMaxTokens > 0
+            body.max_tokens !== undefined && Number.isFinite(rawMaxTokens) && rawMaxTokens >= 0
               ? Math.floor(rawMaxTokens)
               : undefined;
           db.prepare("UPDATE sessions SET model = ?, updated_at = datetime('now') WHERE id = ?").run(model, sessionId);

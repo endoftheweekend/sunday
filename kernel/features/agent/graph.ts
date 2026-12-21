@@ -692,17 +692,17 @@ export async function callModelStreaming(
 ): Promise<{ text: string; toolCalls: ParsedToolCall[]; usage: StreamUsage; finishReason: string }> {
   let resp: Response | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
-    resp = await sentinel.chatCompletions(
-      {
-        model,
-        messages,
-        tools: TOOL_SCHEMAS,
-        stream: true,
-        max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 8192,
-        stream_options: { include_usage: true },
-      },
-      signal,
-    );
+    const payload: Record<string, unknown> = {
+      model,
+      messages,
+      tools: TOOL_SCHEMAS,
+      stream: true,
+      stream_options: { include_usage: true },
+    };
+    if (Number.isFinite(maxTokens) && maxTokens > 0) {
+      payload.max_tokens = Math.floor(maxTokens);
+    }
+    resp = await sentinel.chatCompletions(payload, signal);
     if (resp.ok || (resp.status !== 502 && resp.status !== 503 && resp.status !== 504) || attempt === 1 || signal.aborted) {
       break;
     }

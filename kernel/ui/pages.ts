@@ -217,9 +217,9 @@ export function renderChatPage(opts: {
               <option :value="m.id" x-text="formatModelLabel(m)"></option>
             </template>
           </select>
-          <label class="tile-meta" style="display:flex;gap:0.35rem;align-items:center" title="Output token cap sent to OpenRouter">
+          <label class="tile-meta" style="display:flex;gap:0.35rem;align-items:center" title="Output token cap sent to OpenRouter (0 = omit)">
             <span>Max tokens</span>
-            <input type="number" min="1" step="256" x-model.number="maxTokens" @change="saveMaxTokens()" style="width:92px">
+            <input type="number" min="0" step="256" placeholder="0 = auto" x-model.number="maxTokens" @change="saveMaxTokens()" style="width:92px">
           </label>
           <span class="badge" x-show="streaming">streaming…</span>
           <button class="btn btn-sm btn-danger" x-show="streaming" @click="stopTurn()">Stop</button>
@@ -277,10 +277,13 @@ export function renderChatPage(opts: {
           sessionId: boot.sessionId || "",
           model: boot.model || "openrouter/auto",
           maxTokens: (() => {
-            const saved = Number(localStorage.getItem("sunday.maxTokens") || 0);
-            const fallback = Number(boot.maxTokens || 8192);
-            const val = Number.isFinite(saved) && saved > 0 ? saved : fallback;
-            return Math.max(1, Math.floor(val));
+            const rawSaved = localStorage.getItem("sunday.maxTokens");
+            const fallback = Number(boot.maxTokens ?? 8192);
+            if (rawSaved !== null && rawSaved !== "") {
+              const saved = Number(rawSaved);
+              if (Number.isFinite(saved) && saved >= 0) return Math.floor(saved);
+            }
+            return Number.isFinite(fallback) && fallback >= 0 ? Math.floor(fallback) : 8192;
           })(),
           modelQuery: "",
           models: [],
@@ -410,7 +413,7 @@ export function renderChatPage(opts: {
           },
           saveMaxTokens() {
             const raw = Number(this.maxTokens);
-            const v = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 8192;
+            const v = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0;
             this.maxTokens = v;
             try { localStorage.setItem("sunday.maxTokens", String(v)); } catch {}
           },
