@@ -116,8 +116,7 @@ cmd_reset_auth() {
   echo
   [ -z "$password" ] && { echo "password required" >&2; exit 1; }
 
-  local db_path="$SUNDAY_ROOT/data/kernel.sqlite"
-  NEW_PW="$password" TARGET_USER="$username" DB_PATH="$db_path" node --input-type=module -e '
+  docker exec -e NEW_PW="$password" -e TARGET_USER="$username" -e DB_PATH="/data/kernel.sqlite" -i "$KERNEL_CONTAINER" node --input-type=module -e '
     import crypto from "node:crypto";
     import { DatabaseSync } from "node:sqlite";
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
