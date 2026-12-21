@@ -653,23 +653,30 @@ export async function callModelStreaming(
   onDelta: (text: string) => void,
   maxTokens = Number(process.env.CHAT_MAX_TOKENS ?? "4096"),
 ): Promise<{ text: string; toolCalls: ParsedToolCall[]; usage: StreamUsage; finishReason: string }> {
-  const resp = await sentinel.chatCompletions(
-    {
-      model,
-      messages,
-      tools: TOOL_SCHEMAS,
-      stream: true,
-      max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 4096,
-      stream_options: { include_usage: true },
-    },
-    signal,
-  );
-  if (!resp.ok) {
-    const errText = redactSecrets(await resp.text());
-    throw new Error(`openrouter_error (${resp.status}): ${errText.slice(0, 400)}`);
+  let resp: Response | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    resp = await sentinel.chatCompletions(
+      {
+        model,
+        messages,
+        tools: TOOL_SCHEMAS,
+        stream: true,
+        max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 4096,
+        stream_options: { include_usage: true },
+      },
+      signal,
+    );
+    if (resp.ok || (resp.status !== 502 && resp.status !== 503 && resp.status !== 504) || attempt === 1 || signal.aborted) {
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  if (!resp!.ok) {
+    const errText = redactSecrets(await resp!.text());
+    throw new Error(`openrouter_error (${resp!.status}): ${errText.slice(0, 400)}`);
   }
 
-  const reader = resp.body?.getReader();
+  const reader = resp!.body?.getReader();
   if (!reader) {
     return { text: "", toolCalls: [], usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 }, finishReason: "" };
   }

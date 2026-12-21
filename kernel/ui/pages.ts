@@ -431,6 +431,10 @@ export function renderChatPage(opts: {
               if (res.ok || res.status === 404 || data.error === "approval_already_decided") {
                 this.approvals = this.approvals.filter((a) => a.id !== id);
               }
+              if (data.message) {
+                this.messages.push({ seq: 0, role: "assistant", content: data.message });
+                this.scrollBottom();
+              }
               this.statusText = res.ok ? (approved ? "executed" : "rejected") : ("approval failed: " + (data.error || res.status));
             } finally {
               this.decidingApprovalId = "";

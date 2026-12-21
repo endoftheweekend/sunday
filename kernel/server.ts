@@ -12,7 +12,7 @@ import { SentinelClient } from "./core/clients/sentinel.js";
 import { DeployerClient } from "./core/clients/deployer.js";
 import { loadRegistry } from "./core/registry/index.js";
 import { TurnRunner } from "./core/turns/index.js";
-import { PolicyError } from "./core/policy/index.js";
+import { PolicyError, redactSecrets } from "./core/policy/index.js";
 import { MetricsRangeError, MetricsService, parseMetricsRange } from "./features/metrics.js";
 import { InternalLLMProxy } from "./features/internal-llm.js";
 import { ModelsCatalog } from "./features/models.js";
@@ -491,12 +491,36 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           diffSha256: row.diff_sha256,
           payload: JSON.parse(row.payload_json) as Record<string, unknown>,
         };
+        const appendApprovalMessage = (text: string): string => {
+          const safe = redactSecrets(text);
+          const seqRow = db
+            .prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM messages WHERE session_id = ?")
+            .get(row.session_id) as { next_seq: number };
+          db.prepare("INSERT INTO messages (id, session_id, seq, role, content) VALUES (?, ?, ?, 'assistant', ?)")
+            .run(crypto.randomUUID(), row.session_id, Number(seqRow.next_seq), safe);
+          return safe;
+        };
+        const formatApprovalResult = (out: Record<string, unknown>): string => {
+          if (!approved) return `Rejected \`${proposal.actionType}\` on \`${proposal.target}\`.`;
+          if (proposal.actionType === "open_pr") {
+            const pr = (out.pr && typeof out.pr === "object" ? out.pr : {}) as Record<string, unknown>;
+            const prUrl = typeof pr.html_url === "string" ? pr.html_url : "";
+            const prNum = typeof pr.number === "number" ? ` (#${pr.number})` : "";
+            return prUrl
+              ? `✓ Created PR${prNum} on \`${proposal.target}\`: ${prUrl}`
+              : `✓ Executed \`open_pr\` on \`${proposal.target}\`${prNum}.`;
+          }
+          return `✓ Approved and executed \`${proposal.actionType}\` on \`${proposal.target}\`.`;
+        };
         try {
           const out = await resumeApprovalGraph(approvalGraph, `${row.session_id}:${row.id}`, proposal, approved);
-          return sendJson(res, 200, { ok: true, result: out });
+          const message = appendApprovalMessage(formatApprovalResult(out));
+          return sendJson(res, 200, { ok: true, result: out, message });
         } catch (err) {
           db.prepare("UPDATE approvals SET status = 'pending' WHERE id = ? AND status = 'executing'").run(approvalId);
-          throw err;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const message = appendApprovalMessage(`✗ Approval failed for \`${proposal.actionType}\` on \`${proposal.target}\`: ${errMsg}`);
+          return sendJson(res, err instanceof PolicyError ? err.statusCode : 500, { error: errMsg, message });
         }
       }
 
