@@ -688,7 +688,7 @@ export async function callModelStreaming(
   messages: Array<{ role: string; content: string }>,
   signal: AbortSignal,
   onDelta: (text: string) => void,
-  maxTokens = Number(process.env.CHAT_MAX_TOKENS ?? "4096"),
+  maxTokens = Number(process.env.CHAT_MAX_TOKENS ?? "8192"),
 ): Promise<{ text: string; toolCalls: ParsedToolCall[]; usage: StreamUsage; finishReason: string }> {
   let resp: Response | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -698,7 +698,7 @@ export async function callModelStreaming(
         messages,
         tools: TOOL_SCHEMAS,
         stream: true,
-        max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 4096,
+        max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 8192,
         stream_options: { include_usage: true },
       },
       signal,
@@ -892,6 +892,7 @@ export async function runChatTurn(
     turnId: string;
     model: string;
     stepLimit: number;
+    maxTokens?: number;
     signal: AbortSignal;
     emit: (type: string, payload: Record<string, unknown>) => void;
   },
@@ -912,7 +913,7 @@ export async function runChatTurn(
       promptMessages,
       opts.signal,
       (delta) => opts.emit("assistant_delta", { delta }),
-      deps.chatMaxTokens,
+      opts.maxTokens ?? deps.chatMaxTokens,
     );
     recordChatUsage(deps.db, opts.model, out.usage);
 
@@ -920,7 +921,7 @@ export async function runChatTurn(
       const safeText = redactSecrets(out.text).trim();
       if (!safeText) {
         const reason = out.finishReason || "empty";
-        throw new Error(`model_empty_response (finish_reason=${reason}): try raising CHAT_MAX_TOKENS or switching models`);
+        throw new Error(`model_empty_response (finish_reason=${reason}): try raising Max tokens or switching models`);
       }
       if (intentNudges < 2 && step < opts.stepLimit && looksLikeUnfinishedIntent(safeText)) {
         intentNudges++;

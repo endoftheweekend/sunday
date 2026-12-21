@@ -353,6 +353,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             }
           }
         }
+        const defaultMaxTokens = Math.min(65536, Math.max(256, Math.floor(Number(process.env.CHAT_MAX_TOKENS ?? "8192") || 8192)));
         return sendHtml(
           res,
           200,
@@ -368,6 +369,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             errorBanner,
             pausedAtCap,
             toolEvents,
+            maxTokens: defaultMaxTokens,
           }),
         );
       }
@@ -465,8 +467,14 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             content?: string;
             model?: string;
             extra_steps?: number;
+            max_tokens?: number;
           };
           const model = body.model ?? "openrouter/auto";
+          const rawMaxTokens = Number(body.max_tokens);
+          const maxTokens =
+            Number.isFinite(rawMaxTokens) && rawMaxTokens > 0
+              ? Math.min(65536, Math.max(256, Math.floor(rawMaxTokens)))
+              : undefined;
           db.prepare("UPDATE sessions SET model = ?, updated_at = datetime('now') WHERE id = ?").run(model, sessionId);
 
           if (action === "messages") {
@@ -483,7 +491,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           const stepLimit = action === "continue" ? Number(body.extra_steps ?? 5) : 10;
           try {
             const turnId = turns.startTurn(sessionId, model, stepLimit, async ({ turnId: tid, signal, emit }) => {
-              return runChatTurn(agentDeps, { sessionId, turnId: tid, model, stepLimit, signal, emit });
+              return runChatTurn(agentDeps, { sessionId, turnId: tid, model, stepLimit, maxTokens, signal, emit });
             });
             return sendJson(res, 202, { ok: true, turn_id: turnId });
           } catch (err) {

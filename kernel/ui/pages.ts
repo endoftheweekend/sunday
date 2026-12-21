@@ -153,6 +153,7 @@ export function renderChatPage(opts: {
   errorBanner?: string;
   pausedAtCap?: boolean;
   toolEvents?: Array<{ label: string; ok: boolean | null }>;
+  maxTokens?: number;
 }): string {
   const headExtra = `
     <script defer src="https://unpkg.com/marked@15.0.6/marked.min.js"></script>
@@ -173,6 +174,7 @@ export function renderChatPage(opts: {
     errorBanner: opts.errorBanner ?? "",
     pausedAtCap: Boolean(opts.pausedAtCap),
     toolEvents: opts.toolEvents ?? [],
+    maxTokens: opts.maxTokens ?? 8192,
   }).replaceAll("<", "\\u003c");
 
   const sidebarItems = opts.sessions.map((s) => {
@@ -215,6 +217,10 @@ export function renderChatPage(opts: {
               <option :value="m.id" x-text="formatModelLabel(m)"></option>
             </template>
           </select>
+          <label class="tile-meta" style="display:flex;gap:0.35rem;align-items:center" title="Output token cap sent to OpenRouter (256–65536)">
+            <span>Max tokens</span>
+            <input type="number" min="256" max="65536" step="256" x-model.number="maxTokens" @change="saveMaxTokens()" style="width:92px">
+          </label>
           <span class="badge" x-show="streaming">streaming…</span>
           <button class="btn btn-sm btn-danger" x-show="streaming" @click="stopTurn()">Stop</button>
           <button class="btn btn-sm" x-show="pausedAtCap" :disabled="isBusy" @click="continueTurn()">Continue (+5 steps)</button>
@@ -270,6 +276,12 @@ export function renderChatPage(opts: {
         return {
           sessionId: boot.sessionId || "",
           model: boot.model || "openrouter/auto",
+          maxTokens: (() => {
+            const saved = Number(localStorage.getItem("sunday.maxTokens") || 0);
+            const fallback = Number(boot.maxTokens || 8192);
+            const val = Number.isFinite(saved) && saved >= 256 ? saved : fallback;
+            return Math.min(65536, Math.max(256, Math.floor(val)));
+          })(),
           modelQuery: "",
           models: [],
           messages: boot.messages || [],
@@ -396,6 +408,11 @@ export function renderChatPage(opts: {
               } catch {}
             };
           },
+          saveMaxTokens() {
+            const v = Math.min(65536, Math.max(256, Math.floor(Number(this.maxTokens) || 8192)));
+            this.maxTokens = v;
+            try { localStorage.setItem("sunday.maxTokens", String(v)); } catch {}
+          },
           async sendMessage() {
             const text = this.draft.trim();
             if (!text || this.isBusy) return;
@@ -408,7 +425,7 @@ export function renderChatPage(opts: {
               const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/messages", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content: text, model: this.model }),
+                body: JSON.stringify({ content: text, model: this.model, max_tokens: this.maxTokens }),
               });
               if (res.ok) {
                 this.streaming = true;
@@ -431,7 +448,7 @@ export function renderChatPage(opts: {
               const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/continue", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ model: this.model, extra_steps: 5 }),
+                body: JSON.stringify({ model: this.model, extra_steps: 5, max_tokens: this.maxTokens }),
               });
               if (res.ok) {
                 this.streaming = true;
