@@ -3,6 +3,15 @@ export interface SentinelClientOptions {
   token: string;
 }
 
+export interface SecretAuditEvent {
+  event_id: string;
+  ts: string;
+  event: string;
+  secret_id?: string;
+  fingerprint?: string;
+  status: string;
+}
+
 export class SentinelClient {
   private readonly baseUrl: string;
   private readonly token: string;
@@ -52,6 +61,24 @@ export class SentinelClient {
     });
     if (!res.ok) throw new Error(`sentinel key failed: ${res.status}`);
     return res.json();
+  }
+
+  async getSecretAudit(
+    params: { sinceId?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<SecretAuditEvent[]> {
+    const sp = new URLSearchParams();
+    if (params.sinceId) sp.set("since_id", params.sinceId);
+    if (params.limit) sp.set("limit", String(params.limit));
+    const q = sp.toString();
+    const res = await fetch(`${this.baseUrl}/v1/secrets/audit${q ? `?${q}` : ""}`, {
+      method: "GET",
+      headers: this.headers(),
+      signal,
+    });
+    if (!res.ok) throw new Error(`sentinel secret audit failed: ${res.status}`);
+    const data = (await res.json()) as { events?: SecretAuditEvent[] };
+    return data.events ?? [];
   }
 
   async createAppRepo(

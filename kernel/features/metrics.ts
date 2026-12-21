@@ -245,8 +245,38 @@ export class MetricsService {
           );
         }
       }
+
+      await this.syncSecretAuditEvents();
     } finally {
       this.sampling = false;
+    }
+  }
+
+  async syncSecretAuditEvents(): Promise<number> {
+    if (typeof this.opts.sentinel.getSecretAudit !== "function") return 0;
+    try {
+      const last = this.opts.db
+        .prepare("SELECT event_id FROM secret_audit_events ORDER BY ts DESC LIMIT 1")
+        .get() as { event_id: string } | undefined;
+      let events = await this.opts.sentinel.getSecretAudit({ sinceId: last?.event_id, limit: 200 });
+      if (last && events.length === 0) {
+        events = await this.opts.sentinel.getSecretAudit({ limit: 200 });
+      }
+      if (events.length === 0) return 0;
+      const ins = this.opts.db.prepare(`
+        INSERT OR IGNORE INTO secret_audit_events (event_id, ts, event, secret_id, fingerprint, status)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      let inserted = 0;
+      for (const ev of events) {
+        const ms = Date.parse(ev.ts);
+        if (!ev.event_id || !Number.isFinite(ms)) continue;
+        const r = ins.run(ev.event_id, ms, ev.event, ev.secret_id ?? null, ev.fingerprint ?? null, ev.status ?? "");
+        inserted += Number(r.changes);
+      }
+      return inserted;
+    } catch {
+      return 0;
     }
   }
 
@@ -417,6 +447,32 @@ export class MetricsService {
       .prepare("SELECT MIN(ts) AS first_ts FROM metrics_samples")
       .get() as { first_ts: number | null };
 
+    const secretEventRows = this.opts.db
+      .prepare(`
+        SELECT event_id, ts, event, secret_id, fingerprint, status
+        FROM secret_audit_events
+        WHERE ts >= ? AND ts <= ?
+        ORDER BY ts DESC
+        LIMIT 200
+      `)
+      .all(range.fromMs, range.toMs) as Array<{
+        event_id: string;
+        ts: number;
+        event: string;
+        secret_id: string | null;
+        fingerprint: string | null;
+        status: string;
+      }>;
+
+    const secretEvents = secretEventRows.map((r) => ({
+      event_id: r.event_id,
+      ts: Number(r.ts),
+      event: r.event,
+      secret_id: r.secret_id ?? "",
+      fingerprint: r.fingerprint ?? "",
+      status: r.status,
+    }));
+
     return {
       range: {
         mode: range.mode,
@@ -430,6 +486,7 @@ export class MetricsService {
       container_series: containerSeries,
       llm_series: llmSeries,
       openrouter_series: openrouterSeries,
+      secret_events: secretEvents,
     };
   }
 }

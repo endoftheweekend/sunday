@@ -18,6 +18,7 @@ All services run as sibling containers on the host Docker Engine—no Docker-in-
 - **`sunday-egress-net` (`internal: true`):** Attaches **only** `kernel` and `sentinel`. Sub-apps cannot resolve or reach `sentinel`.
 - **`sunday-deploy-net` (`internal: true`):** Attaches **only** `kernel` and `deployer`.
 - **`sentinel-outbound-net` (bridge):** Attaches **only** `sentinel` for outbound HTTPS to OpenRouter and GitHub.
+- **`sentinel-admin-net` (`internal: true`, `172.30.10.0/24`):** Attaches **only** `nginx` and `sentinel` for direct `/admin/secrets` traffic on `:8083`.
 
 ## Host Directory & Mount Layout
 ```text
@@ -26,7 +27,7 @@ All services run as sibling containers on the host Docker Engine—no Docker-in-
 ├── repo/                          # Control repo checkout (host-managed, read-only refs)
 ├── apps/registry.json             # Deployed app manifest (mounted into kernel & deployer)
 ├── data/
-│   ├── kernel.sqlite              # SQLite WAL DB (mounted into kernel)
+│   ├── db/kernel.sqlite           # SQLite WAL directory (mounted as /data/db into kernel so -wal/-shm persist)
 │   ├── uploads/                   # Multimodal chat uploads (outside web root)
 │   ├── backups/                   # Local staging for scheduled hot SQLite snapshots
 │   └── apps/<name>/               # Mounted strictly as /storage into sunday-app-<name>

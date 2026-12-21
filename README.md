@@ -37,6 +37,7 @@ Agents must inspect only the **first two lines** (`# Title` and `Purpose: ...`) 
 
 - `docs/architecture.md` — Sibling container topology, isolated Docker networks, host mounts, and trust zones.
 - `docs/security-sentinel.md` — Authentication (Argon2id + TOTP + 1-day JWT), `sentinel` egress rules, and secret hygiene.
+- `docs/sentinel-secrets-ui.md` — Direct `nginx → sentinel` write-only `/admin/secrets` UI, rate limits/lockout, atomic rotation, and changelog sync.
 - `docs/deployer-and-routing.md` — Go `deployer` API contract, container hardening, and zero-reload Nginx strip-prefix routing.
 - `docs/polyrepo-and-subapps.md` — GitHub Org/App PR flow, `apps/registry.json`, `BASE_PATH` contract, and opt-in sub-app LLM proxy.
 - `docs/chat-agent-sessions.md` — LangGraph.js bounded loop, HTMX/Alpine SSE streaming, SQLite WAL/FTS5 memory, and diff-hash approvals.
@@ -58,7 +59,7 @@ docker compose config -q
 
 # TypeScript kernel & template (Node 24 LTS)
 (cd templates/sunday-app-template-ts && npm run typecheck && npm test)
-(cd kernel && npm run typecheck && npm run build && node --test dist/core/core.test.js dist/features/agent/agent.test.js dist/server.test.js)
+(cd kernel && npm run typecheck && npm run build && node --test dist/core/core.test.js dist/features/agent/agent.test.js dist/features/metrics.test.js dist/server.test.js)
 
 # Ops scripts
 bash -n scripts/sunday-ctl scripts/backup-sqlite.sh
@@ -66,11 +67,12 @@ bash -n scripts/sunday-ctl scripts/backup-sqlite.sh
 
 ## Host Bootstrap Checklist
 
-1. Copy `sentinel/routes.yaml.example` to `sentinel/routes.yaml` and fill in your GitHub Org and control repo coordinates.
+1. Copy `sentinel/routes.yaml.example` to `sentinel/routes.yaml` and `sentinel/secrets.yaml.example` to `sentinel/secrets.yaml`, filling in your GitHub Org and control repo coordinates.
 2. Provision `0400` secret files under `/etc/sunday/secrets/` split by owning UID:
-   - `sentinel/` (`65532:65532`): `openrouter_key`, `github_app_id`, `github_app_installation_id`, `github_app_private_key.pem`, `kernel_to_sentinel_token`
+   - `sentinel/` (`65532:65532`): `openrouter_key`, `github_pat`, `kernel_to_sentinel_token`, `admin_totp_secret`
+   - `sentinel-rw/` (`65532:65532`, mode `0700`): empty directory for zero-restart rotated secrets
    - `kernel/` (`10001:10001`): `kernel_to_sentinel_token`, `kernel_to_deployer_token`, `jwt_secret`
    - `deployer/` (`0:0`): `kernel_to_deployer_token`
 3. Provision TLS certificates at `/etc/letsencrypt/live/sunday/`.
-4. Start the stack with `docker compose up -d --build`, then initialize the owner account and TOTP secret with `scripts/sunday-ctl reset-auth`.
+4. Start the stack with `docker compose up -d --build`, then initialize the owner account and TOTP secret with `scripts/sunday-ctl reset-auth` (runs inside `sunday-kernel` — no host Node.js needed).
 5. Install `scripts/systemd/*.service` and `*.timer` into `/etc/systemd/system/` and enable both timers.

@@ -286,7 +286,17 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         const approvals = db
           .prepare("SELECT id, action_type, target, summary, diff_text, diff_sha256 FROM approvals WHERE session_id = ? AND status = 'pending' ORDER BY created_at ASC")
           .all(activeSession.id) as unknown as PendingApprovalRow[];
-        return sendHtml(res, 200, renderChatPage({ username: user.username, sessions, activeSession, messages, approvals }));
+        const activeRow = db
+          .prepare("SELECT active_turn_id FROM sessions WHERE id = ?")
+          .get(activeSession.id) as { active_turn_id: string | null } | undefined;
+        let lastSeq = 0;
+        if (!activeRow?.active_turn_id) {
+          const seqRow = db
+            .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM turn_events WHERE session_id = ?")
+            .get(activeSession.id) as { max_seq: number };
+          lastSeq = Number(seqRow.max_seq);
+        }
+        return sendHtml(res, 200, renderChatPage({ username: user.username, sessions, activeSession, messages, approvals, lastSeq }));
       }
 
       if (method === "GET" && pathname === "/metrics") {

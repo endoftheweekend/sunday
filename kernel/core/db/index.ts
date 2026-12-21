@@ -175,6 +175,20 @@ const MIGRATIONS: Array<{ id: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_container_samples_app_ts ON container_metrics_samples(app_name, ts);
     `,
   },
+  {
+    id: 3,
+    sql: `
+      CREATE TABLE IF NOT EXISTS secret_audit_events (
+        event_id TEXT PRIMARY KEY,
+        ts INTEGER NOT NULL,
+        event TEXT NOT NULL,
+        secret_id TEXT,
+        fingerprint TEXT,
+        status TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_secret_audit_events_ts ON secret_audit_events(ts);
+    `,
+  },
 ];
 
 export function openDatabase(dbPath: string): KernelDB {

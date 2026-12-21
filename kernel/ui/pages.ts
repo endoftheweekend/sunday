@@ -17,9 +17,9 @@ function layout(title: string, body: string, opts: { headExtra?: string } = {}):
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(title)} · sunday</title>
   <link rel="stylesheet" href="/static/app.css">
+  ${opts.headExtra ?? ""}
   <script defer src="https://unpkg.com/htmx.org@2.0.4"></script>
   <script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
-  ${opts.headExtra ?? ""}
 </head>
 <body>
 ${body}
@@ -112,6 +112,7 @@ export interface ChatSessionSummary {
   title: string;
   model: string;
   archived: number;
+  active_turn_id?: string | null;
 }
 
 export interface ChatMessageRow {
@@ -135,6 +136,7 @@ export function renderChatPage(opts: {
   activeSession: ChatSessionSummary;
   messages: ChatMessageRow[];
   approvals: PendingApprovalRow[];
+  lastSeq?: number;
 }): string {
   const headExtra = `
     <script defer src="https://unpkg.com/marked@15.0.6/marked.min.js"></script>
@@ -142,9 +144,15 @@ export function renderChatPage(opts: {
     <script defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
   `;
 
-  const initialMessages = JSON.stringify(opts.messages);
-  const initialApprovals = JSON.stringify(opts.approvals);
   const sid = opts.activeSession.id;
+  // Escape '<' so message text containing '</script>' or quotes can never break HTML parsing.
+  const bootstrapJson = JSON.stringify({
+    sessionId: sid,
+    model: opts.activeSession.model,
+    messages: opts.messages,
+    approvals: opts.approvals,
+    lastSeq: opts.lastSeq ?? 0,
+  }).replaceAll("<", "\\u003c");
 
   const sidebarItems = opts.sessions.map((s) => {
     const activeClass = s.id === sid ? "session-item active" : "session-item";
@@ -169,7 +177,7 @@ export function renderChatPage(opts: {
         <form method="post" action="/logout"><button class="btn btn-sm" type="submit">Logout</button></form>
       </nav>
     </header>
-    <div class="chat-layout" x-data='sundayChat(${JSON.stringify(sid)}, ${JSON.stringify(opts.activeSession.model)}, ${initialMessages}, ${initialApprovals})' x-init="init()">
+    <div class="chat-layout" x-data="sundayChat()" x-init="init()">
       <aside class="sidebar">
         <form method="post" action="/api/sessions">
           <button class="btn btn-primary" style="width:100%" type="submit">+ New Session</button>
@@ -225,21 +233,23 @@ export function renderChatPage(opts: {
         </div>
       </section>
     </div>
+    <script type="application/json" id="sunday-chat-data">${bootstrapJson}</script>
     <script>
-      function sundayChat(sessionId, initialModel, initialMessages, initialApprovals) {
+      function sundayChat() {
+        const boot = JSON.parse(document.getElementById("sunday-chat-data").textContent || "{}");
         return {
-          sessionId,
-          model: initialModel || "openrouter/auto",
+          sessionId: boot.sessionId || "",
+          model: boot.model || "openrouter/auto",
           modelQuery: "",
           models: [],
-          messages: initialMessages || [],
-          approvals: initialApprovals || [],
+          messages: boot.messages || [],
+          approvals: boot.approvals || [],
           liveBuffer: "",
           draft: "",
           streaming: false,
           pausedAtCap: false,
           statusText: "",
-          lastSeq: 0,
+          lastSeq: boot.lastSeq || 0,
           es: null,
           get filteredModels() {
             const q = this.modelQuery.trim().toLowerCase();
@@ -253,8 +263,16 @@ export function renderChatPage(opts: {
             return m.id;
           },
           renderMarkdown(text) {
-            const raw = window.marked ? window.marked.parse(String(text || "")) : String(text || "").replace(/</g, "&lt;");
-            return window.DOMPurify ? window.DOMPurify.sanitize(raw) : raw;
+            if (window.marked) {
+              if (!this._markedConfigured) {
+                window.marked.setOptions({ gfm: true, breaks: true });
+                this._markedConfigured = true;
+              }
+              const raw = window.marked.parse(String(text || ""));
+              return window.DOMPurify ? window.DOMPurify.sanitize(raw) : raw;
+            }
+            const escaped = String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            return '<div style="white-space:pre-wrap">' + escaped + "</div>";
           },
           async init() {
             this.connectStream();
@@ -288,7 +306,10 @@ export function renderChatPage(opts: {
                   this.liveBuffer += data.payload.delta || "";
                   this.scrollBottom();
                 } else if (data.event_type === "assistant_done") {
-                  this.messages.push({ seq: data.payload.seq, role: "assistant", content: data.payload.content || this.liveBuffer });
+                  const seq = data.payload.seq;
+                  if (!this.messages.some((m) => m.seq === seq && m.role === "assistant")) {
+                    this.messages.push({ seq, role: "assistant", content: data.payload.content || this.liveBuffer });
+                  }
                   this.liveBuffer = "";
                   this.scrollBottom();
                 } else if (data.event_type === "approval_required") {

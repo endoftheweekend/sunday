@@ -18,15 +18,15 @@ type Config struct {
 	ControlRepoOwner   string
 	ControlRepoName    string
 	SecretsDir         string
+	SecretsRWDir       string
+	SecretsConfigPath  string
 	EnforceSecretPerms bool
 }
 
 type Secrets struct {
-	OpenRouterKey          string
-	GitHubAppID            string
-	GitHubInstallationID   string
-	GitHubAppPrivateKeyPEM []byte
-	CallerToken            string
+	OpenRouterKey string
+	GitHubPAT     string
+	CallerToken   string
 }
 
 func DefaultConfig() Config {
@@ -36,6 +36,8 @@ func DefaultConfig() Config {
 		GitHubAPIBaseURL:   "https://api.github.com",
 		GitHubGitBaseURL:   "https://github.com",
 		SecretsDir:         "/run/secrets",
+		SecretsRWDir:       "/run/secrets-rw",
+		SecretsConfigPath:  "/etc/sentinel/secrets.yaml",
 		EnforceSecretPerms: true,
 	}
 }
@@ -83,6 +85,10 @@ func LoadConfig(path string) (Config, error) {
 			cfg.ControlRepoName = val
 		case "secrets_dir":
 			cfg.SecretsDir = val
+		case "secrets_rw_dir":
+			cfg.SecretsRWDir = val
+		case "secrets_config_path":
+			cfg.SecretsConfigPath = val
 		case "enforce_secret_perms":
 			b, err := strconv.ParseBool(val)
 			if err != nil {
@@ -116,37 +122,4 @@ func readSecretFile(dir, name string, enforcePerms bool) ([]byte, error) {
 		return nil, fmt.Errorf("read secret %s: %w", name, err)
 	}
 	return data, nil
-}
-
-func LoadSecrets(cfg Config) (Secrets, error) {
-	var s Secrets
-	orKey, err := readSecretFile(cfg.SecretsDir, "openrouter_key", cfg.EnforceSecretPerms)
-	if err != nil {
-		return s, err
-	}
-	appID, err := readSecretFile(cfg.SecretsDir, "github_app_id", cfg.EnforceSecretPerms)
-	if err != nil {
-		return s, err
-	}
-	instID, err := readSecretFile(cfg.SecretsDir, "github_app_installation_id", cfg.EnforceSecretPerms)
-	if err != nil {
-		return s, err
-	}
-	privKey, err := readSecretFile(cfg.SecretsDir, "github_app_private_key.pem", cfg.EnforceSecretPerms)
-	if err != nil {
-		return s, err
-	}
-	caller, err := readSecretFile(cfg.SecretsDir, "kernel_to_sentinel_token", cfg.EnforceSecretPerms)
-	if err != nil {
-		return s, err
-	}
-	s.OpenRouterKey = strings.TrimSpace(string(orKey))
-	s.GitHubAppID = strings.TrimSpace(string(appID))
-	s.GitHubInstallationID = strings.TrimSpace(string(instID))
-	s.GitHubAppPrivateKeyPEM = privKey
-	s.CallerToken = strings.TrimSpace(string(caller))
-	if s.OpenRouterKey == "" || s.CallerToken == "" {
-		return s, fmt.Errorf("required secrets must not be empty")
-	}
-	return s, nil
 }

@@ -25,6 +25,7 @@ services:
     networks:
       - sunday-edge-net
       - sunday-apps-net
+      - sentinel-admin-net
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -50,19 +51,21 @@ services:
       - no-new-privileges:true
     environment:
       SENTINEL_ADDR: ":8081"
+      SENTINEL_ADMIN_ADDR: ":8083"
+      SENTINEL_ADMIN_ALLOW_CIDR: "172.30.10.0/24"
       SENTINEL_CONFIG: "/etc/sentinel/routes.yaml"
+      SENTINEL_SECRETS_CONFIG: "/etc/sentinel/secrets.yaml"
       SENTINEL_AUDIT_LOG: "/var/log/sentinel/audit.jsonl"
     volumes:
       - ./sentinel/routes.yaml:/etc/sentinel/routes.yaml:ro
+      - ./sentinel/secrets.yaml:/etc/sentinel/secrets.yaml:ro
       - /srv/sunday/data/sentinel-logs:/var/log/sentinel
-      - /etc/sunday/secrets/sentinel/openrouter_key:/run/secrets/openrouter_key:ro
-      - /etc/sunday/secrets/sentinel/github_app_id:/run/secrets/github_app_id:ro
-      - /etc/sunday/secrets/sentinel/github_app_installation_id:/run/secrets/github_app_installation_id:ro
-      - /etc/sunday/secrets/sentinel/github_app_private_key.pem:/run/secrets/github_app_private_key.pem:ro
-      - /etc/sunday/secrets/sentinel/kernel_to_sentinel_token:/run/secrets/kernel_to_sentinel_token:ro
+      - /etc/sunday/secrets/sentinel:/run/secrets:ro
+      - /etc/sunday/secrets/sentinel-rw:/run/secrets-rw
     networks:
       - sunday-egress-net
       - sentinel-outbound-net
+      - sentinel-admin-net
     logging: *default-logging
 
   deployer:
@@ -109,7 +112,7 @@ services:
     environment:
       NODE_ENV: "production"
       PORT: "3000"
-      DB_PATH: "/data/kernel.sqlite"
+      DB_PATH: "/data/db/kernel.sqlite"
       UPLOADS_DIR: "/data/uploads"
       REGISTRY_PATH: "/srv/sunday/apps/registry.json"
       DOCS_DIR: "/srv/sunday/repo/docs"
@@ -125,7 +128,7 @@ services:
       HOST_PROC_DIR: "/host/proc"
       HOST_ROOT_DIR: "/host/root"
     volumes:
-      - /srv/sunday/data/kernel.sqlite:/data/kernel.sqlite
+      - /srv/sunday/data/db:/data/db
       - /srv/sunday/data/uploads:/data/uploads
       - /srv/sunday/apps/registry.json:/srv/sunday/apps/registry.json
       - /srv/sunday/repo/docs:/srv/sunday/repo/docs:ro
@@ -162,3 +165,10 @@ networks:
   sentinel-outbound-net:
     name: sentinel-outbound-net
     driver: bridge
+  sentinel-admin-net:
+    name: sentinel-admin-net
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24

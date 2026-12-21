@@ -31,4 +31,4 @@ Returns server-bucketed arrays capped at **≤240 points per series** (`chooseBu
 - **Manual refresh button**: Cancels overlapping requests with `AbortController`, spins while loading, and displays `"Updated Xs ago"` with an exact local + UTC tooltip.
 - **KPI cards**: Display absolute values prominently (GiB/GB, load averages, uptime, running/total containers, MB RAM, USD spend/balance, requests, and tokens) alongside percentages.
 - **Graphs (Chart.js)**: Host Memory (MB + total ceiling), Host Load Average (`1m`/`5m`/`15m`), Host Disk (GB + total ceiling), Containers (`CPU %` / `RAM MB` toggle), and LLM Usage (`Spend USD` / `Requests` toggle). Theme colors track CSS variables and `prefers-color-scheme`.
-- **Tables**: Live container stats with Restart/Stop actions (`/api/apps/:app/{restart,stop}`) and per-app LLM spend for the selected range.
+- **Tables**: Live container stats with Restart/Stop actions (`/api/apps/:app/{restart,stop}`), per-app LLM spend, and the **Secret Rotation Changelog** synced from `sentinel`'s `GET /v1/secrets/audit` into `secret_audit_events` (migration `id: 3`).
