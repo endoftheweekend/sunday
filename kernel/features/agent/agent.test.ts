@@ -20,6 +20,7 @@ import {
   triageDocs,
 } from "./graph.js";
 import {
+  editSandboxFile,
   gitCheckoutBranch,
   gitCommitSafe,
   listSandboxFiles,
@@ -226,7 +227,16 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     const commitRes = await gitCommitSafe(sbCfg, "staging", "ui tweak");
     assert.match(commitRes, /feat\/ui-tweak|ui tweak/);
 
-    fs.writeFileSync(path.join(root, "kernel/ui/view.ts"), "export const VIEW_OK = false;\n");
+    assert.throws(
+      () => editSandboxFile(root, "staging", "kernel/core/auth.ts", "AUTH_OK = true", "AUTH_OK = false"),
+      PolicyError,
+    );
+    assert.throws(
+      () => editSandboxFile(root, "staging", "kernel/ui/view.ts", "MISSING", "X"),
+      PolicyError,
+    );
+    editSandboxFile(root, "staging", "kernel/ui/view.ts", "VIEW_OK = true", "VIEW_OK = false");
+    assert.match(fs.readFileSync(path.join(root, "kernel/ui/view.ts"), "utf8"), /VIEW_OK = false/);
     const modCommitRes = await gitCommitSafe(sbCfg, "staging", "modify tracked ui file");
     assert.match(modCommitRes, /modify tracked ui file/);
 

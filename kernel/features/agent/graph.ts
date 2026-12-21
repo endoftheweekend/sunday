@@ -15,6 +15,7 @@ import {
 } from "../../core/policy/index.js";
 import { loadRegistry, saveRegistry } from "../../core/registry/index.js";
 import {
+  editSandboxFile,
   gitCheckoutBranch,
   gitCloneViaSentinel,
   gitCommitSafe,
@@ -380,6 +381,24 @@ const TOOL_SCHEMAS = [
   {
     type: "function",
     function: {
+      name: "edit_workspace_file",
+      description: "Replace an exact unique snippet in an existing file under workspace/apps/<app>/ or evolvable staging paths (kernel/ui/, kernel/features/). Prefer this over write_workspace_file for partial edits.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["app", "staging"] },
+          app_name: { type: "string" },
+          path: { type: "string" },
+          target: { type: "string" },
+          replacement: { type: "string" },
+        },
+        required: ["scope", "path", "target", "replacement"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "write_workspace_file",
       description: "Write a file under workspace/apps/<app>/ or evolvable paths (kernel/ui/, kernel/features/) in staging.",
       parameters: {
@@ -533,6 +552,17 @@ async function executeSafeTool(
       const root = resolveScopeRoot(sb, scope, appName);
       const matches = searchSandboxCode(root, String(args.query ?? ""), String(args.subdir ?? ""));
       return JSON.stringify({ scope, matches });
+    }
+    case "edit_workspace_file": {
+      const root = resolveScopeRoot(sb, scope, appName);
+      const result = editSandboxFile(
+        root,
+        scope,
+        String(args.path ?? ""),
+        String(args.target ?? ""),
+        String(args.replacement ?? ""),
+      );
+      return JSON.stringify(result);
     }
     case "write_workspace_file": {
       const writeScope = String(args.scope ?? "app");

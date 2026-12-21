@@ -129,6 +129,40 @@ export function readSandboxFile(
   return { path: rel, content: redactSecrets(content), truncated };
 }
 
+export function editSandboxFile(
+  root: string,
+  scope: SandboxScope,
+  relPath: string,
+  target: string,
+  replacement: string,
+): { path: string; ok: true } {
+  if (scope === "templates") {
+    throw new PolicyError("templates_read_only");
+  }
+  if (isExcludedSecretFile(relPath)) {
+    throw new PolicyError("secret_file_write_blocked");
+  }
+  if (scope === "staging") {
+    assertMutableControlRepoPath(relPath);
+  }
+  if (!target) {
+    throw new PolicyError("empty_target", 400);
+  }
+  const safe = resolveSafePath(root, relPath);
+  const current = fs.readFileSync(safe, "utf8");
+  const idx = current.indexOf(target);
+  if (idx === -1) {
+    throw new PolicyError("target_not_found", 400);
+  }
+  if (current.indexOf(target, idx + target.length) !== -1) {
+    throw new PolicyError("target_not_unique", 400);
+  }
+  const updated = current.slice(0, idx) + replacement + current.slice(idx + target.length);
+  fs.writeFileSync(safe, updated, "utf8");
+  const rel = path.relative(fs.realpathSync(root), safe).replaceAll("\\", "/");
+  return { path: rel, ok: true };
+}
+
 export function searchSandboxCode(
   root: string,
   query: string,
