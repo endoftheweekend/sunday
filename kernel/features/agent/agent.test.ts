@@ -23,6 +23,7 @@ import {
   editSandboxFile,
   gitCheckoutBranch,
   gitCommitSafe,
+  gitFetchViaSentinel,
   gitLog,
   listSandboxFiles,
   readSandboxFile,
@@ -245,6 +246,8 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     assert.match(logRes, /modify tracked ui file/);
     assert.match(logRes, /ui tweak/);
     assert.equal(logRes.trim().split("\n").length, 2);
+
+    await assert.rejects(() => gitFetchViaSentinel(sbCfg, "templates"), PolicyError);
 
     const db = openDatabase(":memory:");
     db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Cont')").run();

@@ -321,6 +321,16 @@ export async function gitLog(
   return runGit(dir, ["log", "-n", String(n), "--oneline", "--decorate"], cfg, false);
 }
 
+export async function gitFetchViaSentinel(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  appName?: string,
+): Promise<string> {
+  if (scope === "templates") throw new PolicyError("templates_read_only");
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  return runGit(dir, ["fetch", "origin"], cfg, true);
+}
+
 export async function gitCommitSafe(
   cfg: SandboxConfig,
   scope: SandboxScope,

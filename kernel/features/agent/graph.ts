@@ -20,6 +20,7 @@ import {
   gitCloneViaSentinel,
   gitCommitSafe,
   gitDiff,
+  gitFetchViaSentinel,
   gitLog,
   gitPushBranchViaSentinel,
   gitStatus,
@@ -495,6 +496,21 @@ const TOOL_SCHEMAS = [
   {
     type: "function",
     function: {
+      name: "git_fetch",
+      description: "Fetch remote refs from origin through sentinel in staging or an app repo.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["staging", "app"] },
+          app_name: { type: "string" },
+        },
+        required: ["scope"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "git_commit",
       description: "Commit policy-allowed changes on the current branch (blocks Frozen Core and secret files).",
       parameters: {
@@ -620,6 +636,8 @@ async function executeSafeTool(
       return await gitDiff(sb, scope, appName);
     case "git_log":
       return await gitLog(sb, scope, Number(args.max_count ?? 20), appName);
+    case "git_fetch":
+      return await gitFetchViaSentinel(sb, scope, appName);
     case "git_commit":
       return await gitCommitSafe(sb, scope, String(args.message ?? ""), appName);
     default:
