@@ -604,7 +604,7 @@ async function executeSafeTool(
     case "triage_docs":
       return JSON.stringify(triageDocs(deps.docsDir));
     case "read_doc": {
-      const file = String(args.file ?? "");
+      const file = String(args.file ?? "").replace(/^(?:\.\/)?docs\//, "");
       const safe = resolveSafePath(deps.docsDir, file);
       return fs.readFileSync(safe, "utf8").slice(0, 16_000);
     }

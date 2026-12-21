@@ -148,6 +148,11 @@ export function renderChatPage(opts: {
   messages: ChatMessageRow[];
   approvals: PendingApprovalRow[];
   lastSeq?: number;
+  isStreaming?: boolean;
+  statusText?: string;
+  errorBanner?: string;
+  pausedAtCap?: boolean;
+  toolEvents?: Array<{ label: string; ok: boolean | null }>;
 }): string {
   const headExtra = `
     <script defer src="https://unpkg.com/marked@15.0.6/marked.min.js"></script>
@@ -163,6 +168,11 @@ export function renderChatPage(opts: {
     messages: opts.messages,
     approvals: opts.approvals,
     lastSeq: opts.lastSeq ?? 0,
+    isStreaming: Boolean(opts.isStreaming),
+    statusText: opts.statusText ?? "",
+    errorBanner: opts.errorBanner ?? "",
+    pausedAtCap: Boolean(opts.pausedAtCap),
+    toolEvents: opts.toolEvents ?? [],
   }).replaceAll("<", "\\u003c");
 
   const sidebarItems = opts.sessions.map((s) => {
@@ -266,13 +276,13 @@ export function renderChatPage(opts: {
           approvals: boot.approvals || [],
           decidingApprovalId: "",
           liveBuffer: "",
-          toolEvents: [],
-          errorBanner: "",
+          toolEvents: boot.toolEvents || [],
+          errorBanner: boot.errorBanner || "",
           draft: "",
-          streaming: false,
+          streaming: Boolean(boot.isStreaming),
           sending: false,
-          pausedAtCap: false,
-          statusText: "",
+          pausedAtCap: Boolean(boot.pausedAtCap),
+          statusText: boot.statusText || "",
           lastSeq: boot.lastSeq || 0,
           es: null,
           get isBusy() {
