@@ -25,6 +25,8 @@ import {
   gitCommitSafe,
   gitFetchViaSentinel,
   gitLog,
+  gitMergeSafe,
+  gitPushBranchViaSentinel,
   listSandboxFiles,
   readSandboxFile,
   searchSandboxCode,
@@ -248,6 +250,24 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     assert.equal(logRes.trim().split("\n").length, 2);
 
     await assert.rejects(() => gitFetchViaSentinel(sbCfg, "templates"), PolicyError);
+
+    await assert.rejects(() => gitMergeSafe(sbCfg, "templates", "main"), PolicyError);
+    await assert.rejects(() => gitMergeSafe(sbCfg, "staging", "--abort"), PolicyError);
+    execFileSync("git", ["checkout", "main"], { cwd: root });
+    await assert.rejects(() => gitMergeSafe(sbCfg, "staging", "feat/ui-tweak"), PolicyError);
+    execFileSync("git", ["checkout", "feat/ui-tweak"], { cwd: root });
+    execFileSync("git", ["checkout", "-b", "feat/other"], { cwd: root });
+    fs.writeFileSync(path.join(root, "kernel/ui/extra.ts"), "export const EXTRA = true;\n");
+    await gitCommitSafe(sbCfg, "staging", "add extra");
+    execFileSync("git", ["checkout", "feat/ui-tweak"], { cwd: root });
+    const mergeRes = await gitMergeSafe(sbCfg, "staging", "feat/other");
+    assert.match(mergeRes, /Merge made by|extra\.ts/);
+
+    await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "templates", "feat/ui-tweak"), PolicyError);
+    await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", "main"), PolicyError);
+    await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", "chore/nope"), PolicyError);
+    await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", "+feat/ui-tweak"), PolicyError);
+    await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", ":feat/ui-tweak"), PolicyError);
 
     const db = openDatabase(":memory:");
     db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Cont')").run();

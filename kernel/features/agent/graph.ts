@@ -22,6 +22,7 @@ import {
   gitDiff,
   gitFetchViaSentinel,
   gitLog,
+  gitMergeSafe,
   gitPushBranchViaSentinel,
   gitStatus,
   listSandboxFiles,
@@ -527,6 +528,38 @@ const TOOL_SCHEMAS = [
   {
     type: "function",
     function: {
+      name: "git_merge",
+      description: "Merge a source branch into the current non-main branch (--no-ff, auto-aborts on conflict).",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["staging", "app"] },
+          source_branch: { type: "string" },
+          app_name: { type: "string" },
+        },
+        required: ["scope", "source_branch"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "git_push",
+      description: "Push a non-main branch (feat/* on staging) to origin through sentinel (no force push).",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["staging", "app"] },
+          branch: { type: "string" },
+          app_name: { type: "string" },
+        },
+        required: ["scope", "branch"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "propose_action",
       description: "Queue a SHA-256 bound approval card for repo creation, PR (with optional push_branch), or deploy. For open_pr, payload must include owner, repo, head, and optional base (default main), scope, app_name, push_branch, title, body.",
       parameters: {
@@ -640,6 +673,10 @@ async function executeSafeTool(
       return await gitFetchViaSentinel(sb, scope, appName);
     case "git_commit":
       return await gitCommitSafe(sb, scope, String(args.message ?? ""), appName);
+    case "git_merge":
+      return await gitMergeSafe(sb, scope, String(args.source_branch ?? ""), appName);
+    case "git_push":
+      return await gitPushBranchViaSentinel(sb, scope, String(args.branch ?? ""), appName);
     default:
       throw new PolicyError(`unknown_tool:${name}`, 400);
   }
@@ -770,7 +807,7 @@ function stableToolKey(name: string, args: Record<string, unknown>): string {
 }
 
 function toolDisplayTarget(args: Record<string, unknown>): string {
-  for (const key of ["path", "file", "branch", "dir", "repo"]) {
+  for (const key of ["path", "file", "branch", "source_branch", "dir", "repo"]) {
     const v = args[key];
     if (typeof v === "string" && v.trim()) return v.trim();
   }
