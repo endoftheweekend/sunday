@@ -14,9 +14,11 @@ Purpose: Specifies public HTTPS auth (Argon2id + TOTP + 1-day JWT), secret isola
 | Internal Route | Upstream | Secret Source | Enforced Policy |
 | :--- | :--- | :--- | :--- |
 | `/v1/openrouter/*` | `https://openrouter.ai/api/v1/*` | `/run/secrets/openrouter_key` | Allow `/chat/completions`, `/models`, `/key` only; SSE `FlushInterval: -1`; RPM rate limit |
-| `/v1/github/create-app-repo` | `https://api.github.com/orgs/<org>/repos` | GitHub App private key | Enforce `sunday-app-*` name regex; default `private: false` unless explicitly requested |
-| `/v1/github/api/*` | `https://api.github.com/*` | GitHub App installation token | Scoped to dedicated org + `sunday` PR endpoints; blocks repo delete/admin endpoints |
-| `/v1/github/git/*` | `https://github.com/*` | GitHub App installation token | Smart-HTTP proxy; blocks force-push and direct push to `main`; runs pre-push secret scan |
+| `/v1/github/create-app-repo` | `https://api.github.com/orgs/<org>/repos` | `/run/secrets*/github_pat` | Enforce `sunday-app-*` name regex; default `private: false` unless explicitly requested |
+| `/v1/github/api/*` | `https://api.github.com/*` | `/run/secrets*/github_pat` | Scoped to dedicated org + `sunday` PR endpoints; blocks repo delete/admin endpoints |
+| `/v1/github/git/*` | `https://github.com/*` | `/run/secrets*/github_pat` | Smart-HTTP proxy; blocks force-push and direct push to `main`; runs pre-push secret scan |
+| `/v1/secrets/audit` | Local `audit.jsonl` | `X-Sentinel-Token` | Read-only metadata feed (`secret_rotated`, `secret_rotation_failed`, `secret_admin_lockout`) |
+| `/admin/secrets*` (`:8083`) | Local `SecretStore` | `/run/secrets*/admin_totp_secret` | `sentinel-admin-net` only; write-only zero-JS UI; see `docs/sentinel-secrets-ui.md` |
 
 ## Mandatory Security Invariants
 - **Caller auth:** `kernel` authenticates to `sentinel` with a separate internal token (`/run/secrets/kernel_to_sentinel_token`), stripped before proxying upstream.
