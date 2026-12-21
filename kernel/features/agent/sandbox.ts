@@ -368,6 +368,34 @@ export async function gitCommitSafe(
   return runGit(dir, ["commit", "-m", cleanMsg], cfg, false);
 }
 
+export async function gitMergeSafe(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  sourceBranch: string,
+  appName?: string,
+): Promise<string> {
+  if (scope === "templates") throw new PolicyError("templates_read_only");
+  const src = sourceBranch.trim();
+  assertNoFlag(src, "source_branch");
+  if (!src || src.includes("..") || /\s/.test(src)) {
+    throw new PolicyError("invalid_source_branch", 400);
+  }
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  const current = (await runGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"], cfg, false)).trim();
+  if (scope === "staging" && !FEAT_BRANCH_RE.test(current)) {
+    throw new PolicyError("staging_merge_requires_feat_branch");
+  }
+  if (current === "main" || current === "master") {
+    throw new PolicyError("direct_main_merge_blocked");
+  }
+  try {
+    return await runGit(dir, ["merge", "--no-ff", "--no-edit", "--", src], cfg, false);
+  } catch (err) {
+    await runGit(dir, ["merge", "--abort"], cfg, false).catch(() => {});
+    throw err;
+  }
+}
+
 export async function gitPushBranchViaSentinel(
   cfg: SandboxConfig,
   scope: SandboxScope,
@@ -376,6 +404,9 @@ export async function gitPushBranchViaSentinel(
 ): Promise<string> {
   if (scope === "templates") throw new PolicyError("templates_read_only");
   assertNoFlag(branch, "branch");
+  if (branch.includes(":") || branch.startsWith("+") || branch.includes("..") || /\s/.test(branch)) {
+    throw new PolicyError("invalid_push_branch", 400);
+  }
   if (scope === "staging" && !FEAT_BRANCH_RE.test(branch)) {
     throw new PolicyError("staging_push_requires_feat_branch");
   }
