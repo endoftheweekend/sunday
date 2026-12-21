@@ -398,6 +398,46 @@ test("runChatTurn rejects empty finish_reason=length responses and deduplicates 
     assert.equal(cbEvents.some((e) => e.type === "circuit_breaker"), false);
     assert.equal(cbEvents.some((e) => e.type === "tool_call" && e.payload.target === "kernel/ui/note.ts"), true);
     assert.equal(cbEvents.some((e) => e.type === "tool_result" && e.payload.target === "kernel/ui/note.ts"), true);
+
+    let prStep = 0;
+    const prSentinel = {
+      async chatCompletions() {
+        prStep++;
+        if (prStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"p1","function":{"name":"propose_action","arguments":"{\\"action_type\\":\\"open_pr\\",\\"target\\":\\"main\\",\\"summary\\":\\"test\\",\\"diff_text\\":\\"diff\\",\\"payload\\":{}}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"retrying with payload"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const prEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const prStatus = await runChatTurn(
+      { ...deps, sentinel: prSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 3,
+        signal: new AbortController().signal,
+        emit: (type, payload) => prEvents.push({ type, payload }),
+      },
+    );
+    assert.equal(prStatus, "completed");
+    assert.equal(prEvents.some((e) => e.type === "approval_required"), false);
+    assert.equal(
+      prEvents.some(
+        (e) =>
+          e.type === "tool_result" &&
+          e.payload.ok === false &&
+          String(e.payload.error ?? "").includes("payload.owner"),
+      ),
+      true,
+    );
   } finally {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -495,7 +495,7 @@ const TOOL_SCHEMAS = [
     type: "function",
     function: {
       name: "propose_action",
-      description: "Queue a SHA-256 bound approval card for repo creation, PR (with optional push_branch), or deploy.",
+      description: "Queue a SHA-256 bound approval card for repo creation, PR (with optional push_branch), or deploy. For open_pr, payload must include owner, repo, head, and optional base (default main), scope, app_name, push_branch, title, body.",
       parameters: {
         type: "object",
         properties: {
@@ -503,9 +503,22 @@ const TOOL_SCHEMAS = [
           target: { type: "string" },
           summary: { type: "string" },
           diff_text: { type: "string" },
-          payload: { type: "object" },
+          payload: {
+            type: "object",
+            properties: {
+              owner: { type: "string" },
+              repo: { type: "string" },
+              head: { type: "string" },
+              base: { type: "string" },
+              scope: { type: "string", enum: ["staging", "app"] },
+              app_name: { type: "string" },
+              push_branch: { type: "boolean" },
+              title: { type: "string" },
+              body: { type: "string" },
+            },
+          },
         },
-        required: ["action_type", "target", "summary", "diff_text"],
+        required: ["action_type", "target", "summary", "diff_text", "payload"],
       },
     },
   },
@@ -777,6 +790,19 @@ function looksLikeUnfinishedIntent(text: string): boolean {
   return UNFINISHED_INTENT_RE.test(trimmed);
 }
 
+function validateProposalPayload(actionType: StagedProposal["actionType"], payload: Record<string, unknown>): string | null {
+  if (actionType !== "open_pr") return null;
+  const missing: string[] = [];
+  if (typeof payload.owner !== "string" || !payload.owner.trim()) missing.push("payload.owner");
+  if (typeof payload.repo !== "string" || !payload.repo.trim()) missing.push("payload.repo");
+  if (typeof payload.head !== "string" || !payload.head.trim()) missing.push("payload.head");
+  if (payload.push_branch && (typeof payload.scope !== "string" || !payload.scope.trim())) missing.push("payload.scope");
+  if (missing.length > 0) {
+    return `open_pr requires ${missing.join(", ")}`;
+  }
+  return null;
+}
+
 export async function runChatTurn(
   deps: AgentDeps,
   opts: {
@@ -837,12 +863,22 @@ export async function runChatTurn(
       opts.emit("tool_call", { name: tc.name, args: tc.args, ...(displayTarget ? { target: displayTarget } : {}) });
 
       if (tc.name === "propose_action") {
+        const actionType = (tc.args.action_type as StagedProposal["actionType"]) ?? "deploy_app";
+        const payload = (tc.args.payload as Record<string, unknown>) ?? {};
+        const validationErr = validateProposalPayload(actionType, payload);
+        if (validationErr) {
+          const errSummary = `Tool error (${tc.name}): ${validationErr}`;
+          persistToolSummary(deps.db, opts.sessionId, tc.name, tc.id, errSummary);
+          opts.emit("tool_result", { name: tc.name, ok: false, error: validationErr, ...(displayTarget ? { target: displayTarget } : {}) });
+          promptMessages.push({ role: "user", content: errSummary });
+          continue;
+        }
         const proposal = createApprovalRecord(deps.db, opts.sessionId, opts.turnId, {
-          actionType: (tc.args.action_type as StagedProposal["actionType"]) ?? "deploy_app",
+          actionType,
           target: String(tc.args.target ?? ""),
           summary: String(tc.args.summary ?? ""),
           diffText: String(tc.args.diff_text ?? ""),
-          payload: (tc.args.payload as Record<string, unknown>) ?? {},
+          payload,
         });
         persistToolSummary(deps.db, opts.sessionId, tc.name, tc.id, `Queued approval ${proposal.approvalId} for ${proposal.target}`);
         opts.emit("approval_required", {
