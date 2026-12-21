@@ -1,0 +1,328 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import {
+  assertMutableControlRepoPath,
+  PolicyError,
+  redactSecrets,
+  resolveSafePath,
+} from "../../core/policy/index.js";
+
+const execFileAsync = promisify(execFile);
+
+const EXCLUDED_DIRS = new Set([".git", "node_modules", "dist", "storage", ".next"]);
+const SECRET_FILE_PATTERNS = [
+  /^\.env(?:\..+)?$/i,
+  /\.sqlite(?:-wal|-shm)?$/i,
+  /\.pem$/i,
+  /\.key$/i,
+  /^routes\.yaml$/i,
+  /^secrets\.yaml$/i,
+  /^audit\.jsonl$/i,
+  /^\.meta\.json$/i,
+];
+
+const APP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
+const OWNER_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const FEAT_BRANCH_RE = /^feat\/[a-z0-9][a-z0-9._-]{0,60}$/;
+const APP_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,60}$/;
+
+const MAX_READ_BYTES = 16_000;
+const MAX_READ_LINES = 250;
+const MAX_LIST_ENTRIES = 200;
+const MAX_SEARCH_MATCHES = 50;
+const MAX_GIT_OUTPUT = 16_000;
+
+export type SandboxScope = "staging" | "app" | "templates";
+
+export interface SandboxConfig {
+  appsWorkspaceDir: string;
+  stagingDir: string;
+  templatesDir: string;
+  sentinelUrl: string;
+  sentinelToken: string;
+}
+
+export function isExcludedSecretFile(filePath: string): boolean {
+  const base = path.posix.basename(filePath.replaceAll("\\", "/"));
+  return SECRET_FILE_PATTERNS.some((rx) => rx.test(base));
+}
+
+export function resolveScopeRoot(cfg: SandboxConfig, scope: SandboxScope, appName?: string): string {
+  if (scope === "staging") {
+    fs.mkdirSync(cfg.stagingDir, { recursive: true });
+    return cfg.stagingDir;
+  }
+  if (scope === "templates") {
+    return cfg.templatesDir;
+  }
+  if (scope === "app") {
+    if (!appName || !APP_SLUG_RE.test(appName)) {
+      throw new PolicyError("invalid_app_name", 400);
+    }
+    const dir = resolveSafePath(cfg.appsWorkspaceDir, appName);
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+  throw new PolicyError("invalid_scope", 400);
+}
+
+export function listSandboxFiles(root: string, relDir = "", maxDepth = 4): string[] {
+  const start = relDir ? resolveSafePath(root, relDir) : fs.realpathSync(root);
+  const realRoot = fs.realpathSync(root);
+  const out: string[] = [];
+
+  const walk = (dir: string, depth: number) => {
+    if (out.length >= MAX_LIST_ENTRIES || depth > maxDepth) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (out.length >= MAX_LIST_ENTRIES) break;
+      if (entry.isDirectory()) {
+        if (EXCLUDED_DIRS.has(entry.name)) continue;
+        walk(path.join(dir, entry.name), depth + 1);
+      } else if (entry.isFile()) {
+        const rel = path.relative(realRoot, path.join(dir, entry.name)).replaceAll("\\", "/");
+        if (isExcludedSecretFile(rel)) continue;
+        out.push(rel);
+      }
+    }
+  };
+  walk(start, 0);
+  return out;
+}
+
+export function readSandboxFile(
+  root: string,
+  relPath: string,
+  startLine?: number,
+  endLine?: number,
+): { path: string; content: string; truncated: boolean } {
+  if (isExcludedSecretFile(relPath)) {
+    throw new PolicyError("secret_file_read_blocked");
+  }
+  const safe = resolveSafePath(root, relPath);
+  const realRoot = fs.realpathSync(root);
+  const rel = path.relative(realRoot, safe).replaceAll("\\", "/");
+  if (rel.split("/").some((seg) => EXCLUDED_DIRS.has(seg))) {
+    throw new PolicyError("excluded_dir_read_blocked");
+  }
+  const raw = fs.readFileSync(safe, "utf8");
+  const lines = raw.split(/\r?\n/);
+  const s = Math.max(1, Number.isFinite(startLine) ? Math.floor(startLine!) : 1);
+  const requestedEnd = Number.isFinite(endLine) ? Math.floor(endLine!) : s + MAX_READ_LINES - 1;
+  const e = Math.min(lines.length, Math.min(requestedEnd, s + MAX_READ_LINES - 1));
+  let content = lines
+    .slice(s - 1, e)
+    .map((line, i) => `${s + i}: ${line}`)
+    .join("\n");
+  let truncated = e < lines.length;
+  if (content.length > MAX_READ_BYTES) {
+    content = content.slice(0, MAX_READ_BYTES);
+    truncated = true;
+  }
+  return { path: rel, content: redactSecrets(content), truncated };
+}
+
+export function searchSandboxCode(
+  root: string,
+  query: string,
+  subdir = "",
+): Array<{ path: string; line: number; text: string }> {
+  const needle = query.trim();
+  if (!needle) return [];
+  const needleLower = needle.toLowerCase();
+  const realRoot = fs.realpathSync(root);
+  const files = listSandboxFiles(root, subdir, 6);
+  const matches: Array<{ path: string; line: number; text: string }> = [];
+
+  for (const rel of files) {
+    if (matches.length >= MAX_SEARCH_MATCHES) break;
+    const full = path.join(realRoot, rel);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(full);
+    } catch {
+      continue;
+    }
+    if (stat.size > 512 * 1024) continue;
+    let buf: Buffer;
+    try {
+      buf = fs.readFileSync(full);
+    } catch {
+      continue;
+    }
+    if (buf.includes(0)) continue;
+    const lines = buf.toString("utf8").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i] ?? "";
+      if (line.toLowerCase().includes(needleLower)) {
+        matches.push({ path: rel, line: i + 1, text: redactSecrets(line.slice(0, 220)) });
+        if (matches.length >= MAX_SEARCH_MATCHES) break;
+      }
+    }
+  }
+  return matches;
+}
+
+function assertNoFlag(value: string, label: string): void {
+  if (!value || value.startsWith("-") || value.includes("\0")) {
+    throw new PolicyError(`invalid_${label}`, 400);
+  }
+}
+
+async function runGit(
+  cwd: string,
+  args: string[],
+  cfg: SandboxConfig,
+  withSentinelAuth = false,
+): Promise<string> {
+  const baseArgs = ["-c", "core.hooksPath=/dev/null"];
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: cwd,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_AUTHOR_NAME: "sunday-agent",
+    GIT_AUTHOR_EMAIL: "sunday@localhost",
+    GIT_COMMITTER_NAME: "sunday-agent",
+    GIT_COMMITTER_EMAIL: "sunday@localhost",
+  };
+  if (withSentinelAuth && cfg.sentinelToken) {
+    env.GIT_CONFIG_COUNT = "1";
+    env.GIT_CONFIG_KEY_0 = "http.extraHeader";
+    env.GIT_CONFIG_VALUE_0 = `X-Sentinel-Token: ${cfg.sentinelToken}`;
+  }
+
+  try {
+    const { stdout, stderr } = await execFileAsync("git", [...baseArgs, ...args], {
+      cwd,
+      env,
+      shell: false,
+      timeout: 60_000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    const combined = (stdout + (stderr ? `\n${stderr}` : "")).trim();
+    return redactSecrets(combined, [cfg.sentinelToken]).slice(0, MAX_GIT_OUTPUT);
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    const msg = redactSecrets(e.stderr || e.stdout || e.message || "git_failed", [cfg.sentinelToken]);
+    throw new Error(`git_error: ${msg.slice(0, 600)}`);
+  }
+}
+
+export async function gitCloneViaSentinel(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  owner: string,
+  repo: string,
+  appName?: string,
+): Promise<string> {
+  if (scope === "templates") throw new PolicyError("templates_read_only");
+  if (!OWNER_REPO_RE.test(owner) || !OWNER_REPO_RE.test(repo)) {
+    throw new PolicyError("invalid_repo_coords", 400);
+  }
+  const targetDir = resolveScopeRoot(cfg, scope, appName);
+  const cleanRepo = repo.endsWith(".git") ? repo : `${repo}.git`;
+  const remoteUrl = `${cfg.sentinelUrl.replace(/\/+$/, "")}/v1/github/git/${encodeURIComponent(owner)}/${encodeURIComponent(cleanRepo)}`;
+
+  if (fs.existsSync(path.join(targetDir, ".git"))) {
+    return runGit(targetDir, ["fetch", "origin"], cfg, true);
+  }
+  const existing = fs.readdirSync(targetDir);
+  if (existing.length > 0) {
+    throw new PolicyError("target_dir_not_empty", 409);
+  }
+  return runGit(targetDir, ["clone", "--", remoteUrl, "."], cfg, true);
+}
+
+export async function gitCheckoutBranch(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  branch: string,
+  appName?: string,
+): Promise<string> {
+  if (scope === "templates") throw new PolicyError("templates_read_only");
+  assertNoFlag(branch, "branch");
+  if (branch.includes("..")) throw new PolicyError("invalid_branch", 400);
+  if (scope === "staging") {
+    if (!FEAT_BRANCH_RE.test(branch)) {
+      throw new PolicyError("staging_requires_feat_branch");
+    }
+  } else if (!APP_BRANCH_RE.test(branch) || branch === "main" || branch === "master") {
+    throw new PolicyError("invalid_app_branch");
+  }
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  try {
+    return await runGit(dir, ["checkout", "-B", branch], cfg, false);
+  } catch (err) {
+    throw err;
+  }
+}
+
+export async function gitStatus(cfg: SandboxConfig, scope: SandboxScope, appName?: string): Promise<string> {
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  return runGit(dir, ["status", "--short", "--branch"], cfg, false);
+}
+
+export async function gitDiff(cfg: SandboxConfig, scope: SandboxScope, appName?: string): Promise<string> {
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  return runGit(dir, ["diff"], cfg, false);
+}
+
+export async function gitCommitSafe(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  message: string,
+  appName?: string,
+): Promise<string> {
+  if (scope === "templates") throw new PolicyError("templates_read_only");
+  const cleanMsg = message.trim().slice(0, 200);
+  if (!cleanMsg) throw new PolicyError("empty_commit_message", 400);
+
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  const statusOut = await runGit(dir, ["status", "--porcelain"], cfg, false);
+  const changedFiles = statusOut
+    .split(/\r?\n/)
+    .map((line) => line.slice(3).trim())
+    .filter(Boolean)
+    .map((f) => (f.includes(" -> ") ? f.split(" -> ").pop()! : f));
+
+  if (changedFiles.length === 0) {
+    return "nothing_to_commit";
+  }
+
+  for (const rel of changedFiles) {
+    if (isExcludedSecretFile(rel)) {
+      throw new PolicyError(`secret_file_commit_blocked:${rel}`);
+    }
+    if (scope === "staging") {
+      assertMutableControlRepoPath(rel);
+    }
+  }
+
+  await runGit(dir, ["add", "--", ...changedFiles], cfg, false);
+  return runGit(dir, ["commit", "-m", cleanMsg], cfg, false);
+}
+
+export async function gitPushBranchViaSentinel(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  branch: string,
+  appName?: string,
+): Promise<string> {
+  if (scope === "templates") throw new PolicyError("templates_read_only");
+  assertNoFlag(branch, "branch");
+  if (scope === "staging" && !FEAT_BRANCH_RE.test(branch)) {
+    throw new PolicyError("staging_push_requires_feat_branch");
+  }
+  if (branch === "main" || branch === "master") {
+    throw new PolicyError("direct_main_push_blocked");
+  }
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  return runGit(dir, ["push", "-u", "origin", branch], cfg, true);
+}

@@ -25,6 +25,16 @@ sync_repo() {
   if [ -d "$REPO_DIR/templates" ] && [ -z "$(ls -A "$SUNDAY_ROOT/workspace/templates" 2>/dev/null || true)" ]; then
     cp -a "$REPO_DIR/templates/." "$SUNDAY_ROOT/workspace/templates/"
   fi
+  if [ -z "$(ls -A "$SUNDAY_ROOT/workspace/sunday-staging" 2>/dev/null || true)" ]; then
+    cp -a "$SUNDAY_ROOT/repo-image/." "$SUNDAY_ROOT/workspace/sunday-staging/"
+    if [ ! -d "$SUNDAY_ROOT/workspace/sunday-staging/.git" ]; then
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" init -b main >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" config user.name "sunday-sim" >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" config user.email "sunday@localhost" >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" add . >/dev/null 2>&1 || true
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" commit -m "seed staging workspace" >/dev/null 2>&1 || true
+    fi
+  fi
   if [ ! -f "$SUNDAY_ROOT/apps/registry.json" ]; then
     echo '{"apps":{}}' > "$SUNDAY_ROOT/apps/registry.json"
   fi

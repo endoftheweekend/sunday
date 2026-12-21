@@ -41,6 +41,7 @@ export interface KernelConfig {
   docsDir: string;
   appsWorkspaceDir: string;
   stagingDir: string;
+  templatesDir?: string;
   sentinelUrl: string;
   sentinelToken: string;
   deployerUrl: string;
@@ -69,6 +70,7 @@ export function loadKernelConfig(): KernelConfig {
     docsDir: process.env.DOCS_DIR ?? "/srv/sunday/repo/docs",
     appsWorkspaceDir: process.env.APPS_WORKSPACE_DIR ?? "/workspace/apps",
     stagingDir: process.env.STAGING_DIR ?? "/workspace/sunday-staging",
+    templatesDir: process.env.TEMPLATES_DIR ?? "/workspace/templates",
     sentinelUrl: process.env.SENTINEL_URL ?? "http://sentinel:8081",
     sentinelToken: readSecret(process.env.SENTINEL_TOKEN_FILE, process.env.SENTINEL_TOKEN),
     deployerUrl: process.env.DEPLOYER_URL ?? "http://deployer:8082",
@@ -160,8 +162,11 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
     docsDir: cfg.docsDir,
     appsWorkspaceDir: cfg.appsWorkspaceDir,
     stagingDir: cfg.stagingDir,
+    templatesDir: cfg.templatesDir,
     registryPath: cfg.registryPath,
     githubOrg: cfg.githubOrg,
+    sentinelUrl: cfg.sentinelUrl,
+    sentinelToken: cfg.sentinelToken,
   };
   const approvalGraph = buildApprovalGraph(agentDeps);
 
@@ -281,7 +286,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           .prepare("SELECT id, title, model, archived FROM sessions WHERE archived = 0 ORDER BY updated_at DESC")
           .all() as unknown as ChatSessionSummary[];
         const messages = db
-          .prepare("SELECT seq, role, content FROM messages WHERE session_id = ? ORDER BY seq ASC")
+          .prepare("SELECT seq, role, content FROM messages WHERE session_id = ? AND role != 'tool' ORDER BY seq ASC")
           .all(activeSession.id) as unknown as ChatMessageRow[];
         const approvals = db
           .prepare("SELECT id, action_type, target, summary, diff_text, diff_sha256 FROM approvals WHERE session_id = ? AND status = 'pending' ORDER BY created_at ASC")
