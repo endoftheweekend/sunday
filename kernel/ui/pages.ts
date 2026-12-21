@@ -223,8 +223,8 @@ export function renderChatPage(opts: {
               <div class="tile-meta">SHA-256: <code x-text="ap.diff_sha256"></code></div>
               <pre x-text="ap.diff_text"></pre>
               <div style="display:flex;gap:0.5rem">
-                <button class="btn btn-primary btn-sm" @click="decideApproval(ap.id, true)">Approve</button>
-                <button class="btn btn-danger btn-sm" @click="decideApproval(ap.id, false)">Reject</button>
+                <button class="btn btn-primary btn-sm" :disabled="Boolean(decidingApprovals[ap.id])" @click="decideApproval(ap.id, true)" x-text="decidingApprovals[ap.id] ? 'Working...' : 'Approve'"></button>
+                <button class="btn btn-danger btn-sm" :disabled="Boolean(decidingApprovals[ap.id])" @click="decideApproval(ap.id, false)">Reject</button>
               </div>
             </div>
           </template>
@@ -252,6 +252,7 @@ export function renderChatPage(opts: {
           models: [],
           messages: boot.messages || [],
           approvals: boot.approvals || [],
+          decidingApprovals: {},
           liveBuffer: "",
           toolEvents: [],
           errorBanner: "",
@@ -412,11 +413,19 @@ export function renderChatPage(opts: {
             }
           },
           async decideApproval(id, approved) {
-            const path = approved ? "approve" : "reject";
-            const res = await fetch("/api/approvals/" + encodeURIComponent(id) + "/" + path, { method: "POST" });
-            const data = await res.json().catch(() => ({}));
-            this.approvals = this.approvals.filter((a) => a.id !== id);
-            this.statusText = res.ok ? (approved ? "executed" : "rejected") : ("approval failed: " + (data.error || res.status));
+            if (this.decidingApprovals[id]) return;
+            this.decidingApprovals[id] = true;
+            try {
+              const path = approved ? "approve" : "reject";
+              const res = await fetch("/api/approvals/" + encodeURIComponent(id) + "/" + path, { method: "POST" });
+              const data = await res.json().catch(() => ({}));
+              if (res.ok || res.status === 404 || res.status === 409) {
+                this.approvals = this.approvals.filter((a) => a.id !== id);
+              }
+              this.statusText = res.ok ? (approved ? "executed" : "rejected") : ("approval failed: " + (data.error || res.status));
+            } finally {
+              delete this.decidingApprovals[id];
+            }
           },
           async uploadAttachment(ev) {
             const file = ev.target.files?.[0];

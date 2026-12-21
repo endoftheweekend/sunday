@@ -469,7 +469,10 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             status: string;
           } | undefined;
         if (!row) return sendJson(res, 404, { error: "approval_not_found" });
-        if (row.status !== "pending") return sendJson(res, 409, { error: "approval_already_decided" });
+        const claimed = db
+          .prepare("UPDATE approvals SET status = 'executing' WHERE id = ? AND status = 'pending'")
+          .run(approvalId);
+        if (Number(claimed.changes) !== 1) return sendJson(res, 409, { error: "approval_already_decided" });
 
         const proposal: StagedProposal = {
           approvalId: row.id,
@@ -480,8 +483,13 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           diffSha256: row.diff_sha256,
           payload: JSON.parse(row.payload_json) as Record<string, unknown>,
         };
-        const out = await resumeApprovalGraph(approvalGraph, `${row.session_id}:${row.id}`, proposal, approved);
-        return sendJson(res, 200, { ok: true, result: out });
+        try {
+          const out = await resumeApprovalGraph(approvalGraph, `${row.session_id}:${row.id}`, proposal, approved);
+          return sendJson(res, 200, { ok: true, result: out });
+        } catch (err) {
+          db.prepare("UPDATE approvals SET status = 'pending' WHERE id = ? AND status = 'executing'").run(approvalId);
+          throw err;
+        }
       }
 
       const appActionMatch = /^\/api\/apps\/([a-z0-9-]+)\/(stop|restart)$/.exec(pathname);
