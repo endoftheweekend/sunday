@@ -203,7 +203,24 @@ func (a *AdminServer) handleRotate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !sameOriginAllowed(r) {
-		a.recordUnauthorized(w, r, secretID, "bad_origin")
+		a.audit.Log(map[string]any{
+			"event":     "secret_rotation_failed",
+			"secret_id": secretID,
+			"status":    "bad_origin",
+			"host":      r.Host,
+			"origin":    r.Header.Get("Origin"),
+		})
+		locked, lockUntil, fails := a.guard.RecordFailure()
+		if locked {
+			a.audit.Log(map[string]any{
+				"event":           "secret_admin_lockout",
+				"secret_id":       secretID,
+				"status":          "locked",
+				"failed_attempts": fails,
+				"lock_until":      lockUntil.UTC().Format(time.RFC3339),
+			})
+		}
+		a.render(w, r, http.StatusForbidden, "Rotation denied: invalid verification code or request.", true)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
