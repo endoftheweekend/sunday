@@ -17,9 +17,9 @@ function layout(title: string, body: string, opts: { headExtra?: string } = {}):
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(title)} · sunday</title>
   <link rel="stylesheet" href="/static/app.css">
+  ${opts.headExtra ?? ""}
   <script defer src="https://unpkg.com/htmx.org@2.0.4"></script>
   <script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
-  ${opts.headExtra ?? ""}
 </head>
 <body>
 ${body}
@@ -263,8 +263,16 @@ export function renderChatPage(opts: {
             return m.id;
           },
           renderMarkdown(text) {
-            const raw = window.marked ? window.marked.parse(String(text || "")) : String(text || "").replace(/</g, "&lt;");
-            return window.DOMPurify ? window.DOMPurify.sanitize(raw) : raw;
+            if (window.marked) {
+              if (!this._markedConfigured) {
+                window.marked.setOptions({ gfm: true, breaks: true });
+                this._markedConfigured = true;
+              }
+              const raw = window.marked.parse(String(text || ""));
+              return window.DOMPurify ? window.DOMPurify.sanitize(raw) : raw;
+            }
+            const escaped = String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            return '<div style="white-space:pre-wrap">' + escaped + "</div>";
           },
           async init() {
             this.connectStream();
