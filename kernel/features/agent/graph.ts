@@ -571,7 +571,7 @@ export async function callModelStreaming(
   signal: AbortSignal,
   onDelta: (text: string) => void,
   maxTokens = Number(process.env.CHAT_MAX_TOKENS ?? "4096"),
-): Promise<{ text: string; toolCalls: ParsedToolCall[]; usage: StreamUsage }> {
+): Promise<{ text: string; toolCalls: ParsedToolCall[]; usage: StreamUsage; finishReason: string }> {
   const resp = await sentinel.chatCompletions(
     {
       model,
@@ -589,10 +589,13 @@ export async function callModelStreaming(
   }
 
   const reader = resp.body?.getReader();
-  if (!reader) return { text: "", toolCalls: [], usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 } };
+  if (!reader) {
+    return { text: "", toolCalls: [], usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 }, finishReason: "" };
+  }
   const dec = new TextDecoder();
   let buf = "";
   let text = "";
+  let finishReason = "";
   const tcByIndex = new Map<number, { id: string; name: string; args: string }>();
   const usage: StreamUsage = { promptTokens: 0, completionTokens: 0, costUsd: 0 };
 
@@ -610,6 +613,7 @@ export async function callModelStreaming(
       try {
         const parsed = JSON.parse(data) as {
           choices?: Array<{
+            finish_reason?: string | null;
             delta?: {
               content?: string;
               tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
@@ -622,7 +626,11 @@ export async function callModelStreaming(
           usage.completionTokens = Number(parsed.usage.completion_tokens ?? usage.completionTokens);
           usage.costUsd = Number(parsed.usage.cost ?? usage.costUsd);
         }
-        const delta = parsed.choices?.[0]?.delta;
+        const choice = parsed.choices?.[0];
+        if (choice?.finish_reason) {
+          finishReason = choice.finish_reason;
+        }
+        const delta = choice?.delta;
         if (delta?.content) {
           text += delta.content;
           onDelta(delta.content);
@@ -651,12 +659,30 @@ export async function callModelStreaming(
     } catch { /* fallback empty */ }
     toolCalls.push({ id: slot.id || crypto.randomUUID(), name: slot.name, args: parsedArgs });
   }
-  return { text, toolCalls, usage };
+  return { text, toolCalls, usage, finishReason };
+}
+
+const READ_ONLY_TOOLS = new Set([
+  "triage_docs",
+  "read_doc",
+  "list_apps",
+  "list_files",
+  "read_file",
+  "search_code",
+  "git_status",
+  "git_diff",
+]);
+
+function stableToolKey(name: string, args: Record<string, unknown>): string {
+  const keys = Object.keys(args).sort();
+  const normalized: Record<string, unknown> = {};
+  for (const k of keys) normalized[k] = args[k];
+  return `${name}:${JSON.stringify(normalized)}`;
 }
 
 function persistToolSummary(db: KernelDB, sessionId: string, toolName: string, callId: string, text: string): void {
   const seq = nextMessageSeq(db, sessionId);
-  const safe = redactSecrets(text).slice(0, 3000);
+  const safe = redactSecrets(text).slice(0, 16_000);
   db.prepare(
     "INSERT INTO messages (id, session_id, seq, role, content, tool_name, tool_call_id) VALUES (?, ?, ?, 'tool', ?, ?, ?)",
   ).run(crypto.randomUUID(), sessionId, seq, safe, toolName, callId);
@@ -708,6 +734,7 @@ export async function runChatTurn(
   },
 ): Promise<"completed" | "paused_at_cap" | "awaiting_approval"> {
   const promptMessages = assembleContext(deps.db, opts.sessionId);
+  const readCache = new Set<string>();
   let lastError = "";
   let repeatErrors = 0;
 
@@ -726,7 +753,11 @@ export async function runChatTurn(
     recordChatUsage(deps.db, opts.model, out.usage);
 
     if (out.toolCalls.length === 0) {
-      const safeText = redactSecrets(out.text);
+      const safeText = redactSecrets(out.text).trim();
+      if (!safeText) {
+        const reason = out.finishReason || "empty";
+        throw new Error(`model_empty_response (finish_reason=${reason}): try raising CHAT_MAX_TOKENS or switching models`);
+      }
       const seq = nextMessageSeq(deps.db, opts.sessionId);
       deps.db
         .prepare("INSERT INTO messages (id, session_id, seq, role, content) VALUES (?, ?, ?, 'assistant', ?)")
@@ -758,8 +789,22 @@ export async function runChatTurn(
         return "awaiting_approval";
       }
 
+      if (READ_ONLY_TOOLS.has(tc.name)) {
+        const key = stableToolKey(tc.name, tc.args);
+        if (readCache.has(key)) {
+          const note = `Tool notice (${tc.name}): already read with identical arguments earlier in this turn; reuse that output and proceed.`;
+          promptMessages.push({ role: "user", content: note });
+          opts.emit("tool_result", { name: tc.name, ok: true, cached: true });
+          continue;
+        }
+        readCache.add(key);
+      }
+
       try {
         const toolResult = await executeSafeTool(deps, opts.sessionId, tc.name, tc.args);
+        if (!READ_ONLY_TOOLS.has(tc.name)) {
+          readCache.clear();
+        }
         lastError = "";
         repeatErrors = 0;
         const summary = `Tool result (${tc.name}):\n${toolResult}`;
@@ -767,6 +812,9 @@ export async function runChatTurn(
         promptMessages.push({ role: "user", content: summary });
         opts.emit("tool_result", { name: tc.name, ok: true });
       } catch (err) {
+        if (READ_ONLY_TOOLS.has(tc.name)) {
+          readCache.delete(stableToolKey(tc.name, tc.args));
+        }
         const msg = err instanceof Error ? err.message : String(err);
         const sig = `${tc.name}:${msg}`;
         if (sig === lastError) {

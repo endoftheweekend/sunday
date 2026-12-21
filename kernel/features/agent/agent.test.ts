@@ -15,6 +15,7 @@ import {
   executeApprovedProposal,
   recordChatUsage,
   resumeApprovalGraph,
+  runChatTurn,
   searchHistoryFts,
   triageDocs,
 } from "./graph.js";
@@ -234,5 +235,86 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("runChatTurn rejects empty finish_reason=length responses and deduplicates repeated reads", async () => {
+  const db = openDatabase(":memory:");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-loop-"));
+  try {
+    db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Loop')").run();
+    db.prepare("INSERT INTO turns (id, session_id, status, model) VALUES ('t1', 's1', 'running', 'm:free')").run();
+    fs.writeFileSync(path.join(tmp, "note.txt"), "hello world\n");
+
+    const emptySentinel = {
+      async chatCompletions() {
+        return new Response(
+          `data: {"choices":[{"delta":{"content":""},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+
+    const deps = {
+      db,
+      sentinel: emptySentinel,
+      deployer: {} as unknown as DeployerClient,
+      docsDir: tmp,
+      appsWorkspaceDir: tmp,
+      stagingDir: tmp,
+      registryPath: path.join(tmp, "registry.json"),
+    };
+
+    await assert.rejects(
+      () =>
+        runChatTurn(deps, {
+          sessionId: "s1",
+          turnId: "t1",
+          model: "m:free",
+          stepLimit: 3,
+          signal: new AbortController().signal,
+          emit: () => {},
+        }),
+      /model_empty_response \(finish_reason=length\)/,
+    );
+    const blankCount = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE role = 'assistant'").get() as { n: number };
+    assert.equal(Number(blankCount.n), 0);
+
+    let callNum = 0;
+    const dupSentinel = {
+      async chatCompletions() {
+        callNum++;
+        if (callNum <= 2) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c${callNum}","function":{"name":"read_file","arguments":"{\\"scope\\":\\"staging\\",\\"path\\":\\"note.txt\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+
+    const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const status = await runChatTurn(
+      { ...deps, sentinel: dupSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 4,
+        signal: new AbortController().signal,
+        emit: (type, payload) => events.push({ type, payload }),
+      },
+    );
+    assert.equal(status, "completed");
+    assert.equal(events.some((e) => e.type === "tool_result" && e.payload.cached === true), true);
+    const toolRows = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE role = 'tool'").get() as { n: number };
+    assert.equal(Number(toolRows.n), 1);
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
