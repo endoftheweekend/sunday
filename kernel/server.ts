@@ -503,7 +503,13 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         const formatApprovalResult = (out: Record<string, unknown>): string => {
           if (!approved) return `Rejected \`${proposal.actionType}\` on \`${proposal.target}\`.`;
           if (proposal.actionType === "open_pr") {
-            const pr = (out.pr && typeof out.pr === "object" ? out.pr : {}) as Record<string, unknown>;
+            let parsedOut: Record<string, unknown> = out;
+            if (typeof out.assistantText === "string" && out.assistantText.trim()) {
+              try {
+                parsedOut = JSON.parse(out.assistantText) as Record<string, unknown>;
+              } catch {}
+            }
+            const pr = (parsedOut.pr && typeof parsedOut.pr === "object" ? parsedOut.pr : {}) as Record<string, unknown>;
             const prUrl = typeof pr.html_url === "string" ? pr.html_url : "";
             const prNum = typeof pr.number === "number" ? ` (#${pr.number})` : "";
             return prUrl
