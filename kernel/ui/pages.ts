@@ -195,7 +195,7 @@ export function renderChatPage(opts: {
           </select>
           <span class="badge" x-show="streaming">streaming…</span>
           <button class="btn btn-sm btn-danger" x-show="streaming" @click="stopTurn()">Stop</button>
-          <button class="btn btn-sm" x-show="pausedAtCap" @click="continueTurn()">Continue (+5 steps)</button>
+          <button class="btn btn-sm" x-show="pausedAtCap" :disabled="isBusy" @click="continueTurn()">Continue (+5 steps)</button>
         </div>
         <div class="messages" x-ref="scroller">
           <template x-for="(m, idx) in messages" :key="idx">
@@ -223,8 +223,8 @@ export function renderChatPage(opts: {
               <div class="tile-meta">SHA-256: <code x-text="ap.diff_sha256"></code></div>
               <pre x-text="ap.diff_text"></pre>
               <div style="display:flex;gap:0.5rem">
-                <button class="btn btn-primary btn-sm" :disabled="Boolean(decidingApprovals[ap.id])" @click="decideApproval(ap.id, true)" x-text="decidingApprovals[ap.id] ? 'Working...' : 'Approve'"></button>
-                <button class="btn btn-danger btn-sm" :disabled="Boolean(decidingApprovals[ap.id])" @click="decideApproval(ap.id, false)">Reject</button>
+                <button class="btn btn-primary btn-sm" :disabled="isBusy" @click="decideApproval(ap.id, true)" x-text="decidingApprovalId === ap.id ? 'Working...' : 'Approve'"></button>
+                <button class="btn btn-danger btn-sm" :disabled="isBusy" @click="decideApproval(ap.id, false)">Reject</button>
               </div>
             </div>
           </template>
@@ -232,7 +232,7 @@ export function renderChatPage(opts: {
         <div class="composer">
           <div class="composer-row">
             <textarea x-model="draft" @keydown.meta.enter.prevent="sendMessage()" @keydown.ctrl.enter.prevent="sendMessage()" placeholder="Ask sunday to build, inspect, or deploy..."></textarea>
-            <button class="btn btn-primary" :disabled="streaming || sending" @click="sendMessage()">Send</button>
+            <button class="btn btn-primary" :disabled="isBusy" @click="sendMessage()">Send</button>
           </div>
           <div style="display:flex;gap:0.75rem;align-items:center">
             <input type="file" @change="uploadAttachment($event)" accept="image/*,.pdf,.txt,.md,.json">
@@ -252,7 +252,7 @@ export function renderChatPage(opts: {
           models: [],
           messages: boot.messages || [],
           approvals: boot.approvals || [],
-          decidingApprovals: {},
+          decidingApprovalId: "",
           liveBuffer: "",
           toolEvents: [],
           errorBanner: "",
@@ -263,6 +263,9 @@ export function renderChatPage(opts: {
           statusText: "",
           lastSeq: boot.lastSeq || 0,
           es: null,
+          get isBusy() {
+            return this.streaming || this.sending || Boolean(this.decidingApprovalId);
+          },
           get filteredModels() {
             const q = this.modelQuery.trim().toLowerCase();
             if (!q) return this.models.slice(0, 60);
@@ -373,7 +376,7 @@ export function renderChatPage(opts: {
           },
           async sendMessage() {
             const text = this.draft.trim();
-            if (!text || this.streaming || this.sending) return;
+            if (!text || this.isBusy) return;
             this.sending = true;
             this.errorBanner = "";
             this.draft = "";
@@ -385,7 +388,11 @@ export function renderChatPage(opts: {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ content: text, model: this.model }),
               });
-              if (!res.ok) this.errorBanner = "send failed (" + res.status + ")";
+              if (res.ok) {
+                this.streaming = true;
+              } else {
+                this.errorBanner = "send failed (" + res.status + ")";
+              }
             } finally {
               this.sending = false;
             }
@@ -394,7 +401,7 @@ export function renderChatPage(opts: {
             await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/stop", { method: "POST" });
           },
           async continueTurn() {
-            if (this.streaming || this.sending) return;
+            if (this.isBusy) return;
             this.sending = true;
             this.pausedAtCap = false;
             this.errorBanner = "";
@@ -404,7 +411,9 @@ export function renderChatPage(opts: {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ model: this.model, extra_steps: 5 }),
               });
-              if (!res.ok) {
+              if (res.ok) {
+                this.streaming = true;
+              } else {
                 this.errorBanner = "continue failed (" + res.status + ")";
                 this.pausedAtCap = true;
               }
@@ -413,18 +422,18 @@ export function renderChatPage(opts: {
             }
           },
           async decideApproval(id, approved) {
-            if (this.decidingApprovals[id]) return;
-            this.decidingApprovals[id] = true;
+            if (this.isBusy) return;
+            this.decidingApprovalId = id;
             try {
               const path = approved ? "approve" : "reject";
               const res = await fetch("/api/approvals/" + encodeURIComponent(id) + "/" + path, { method: "POST" });
               const data = await res.json().catch(() => ({}));
-              if (res.ok || res.status === 404 || res.status === 409) {
+              if (res.ok || res.status === 404 || data.error === "approval_already_decided") {
                 this.approvals = this.approvals.filter((a) => a.id !== id);
               }
               this.statusText = res.ok ? (approved ? "executed" : "rejected") : ("approval failed: " + (data.error || res.status));
             } finally {
-              delete this.decidingApprovals[id];
+              this.decidingApprovalId = "";
             }
           },
           async uploadAttachment(ev) {

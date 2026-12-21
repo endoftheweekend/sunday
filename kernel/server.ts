@@ -469,6 +469,14 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             status: string;
           } | undefined;
         if (!row) return sendJson(res, 404, { error: "approval_not_found" });
+        if (approved) {
+          const active = db
+            .prepare("SELECT active_turn_id FROM sessions WHERE id = ?")
+            .get(row.session_id) as { active_turn_id: string | null } | undefined;
+          if (active?.active_turn_id) {
+            return sendJson(res, 409, { error: "turn_in_progress" });
+          }
+        }
         const claimed = db
           .prepare("UPDATE approvals SET status = 'executing' WHERE id = ? AND status = 'pending'")
           .run(approvalId);
