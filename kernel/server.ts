@@ -294,14 +294,85 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         const activeRow = db
           .prepare("SELECT active_turn_id FROM sessions WHERE id = ?")
           .get(activeSession.id) as { active_turn_id: string | null } | undefined;
+        const isStreaming = Boolean(activeRow?.active_turn_id);
+        const lastStartRow = db
+          .prepare("SELECT COALESCE(MAX(seq), 0) AS start_seq FROM turn_events WHERE session_id = ? AND event_type = 'turn_started'")
+          .get(activeSession.id) as { start_seq: number };
+        const startSeq = Number(lastStartRow.start_seq);
         let lastSeq = 0;
-        if (!activeRow?.active_turn_id) {
+        let statusText = "";
+        let errorBanner = "";
+        let pausedAtCap = false;
+        const toolEvents: Array<{ label: string; ok: boolean | null }> = [];
+        if (isStreaming) {
+          lastSeq = startSeq > 0 ? startSeq - 1 : 0;
+        } else {
           const seqRow = db
             .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM turn_events WHERE session_id = ?")
             .get(activeSession.id) as { max_seq: number };
           lastSeq = Number(seqRow.max_seq);
+          const lastTurn = db
+            .prepare("SELECT status, error_text FROM turns WHERE session_id = ? ORDER BY rowid DESC LIMIT 1")
+            .get(activeSession.id) as { status: string; error_text: string | null } | undefined;
+          if (lastTurn) {
+            if (lastTurn.status === "failed") {
+              statusText = "error";
+              errorBanner = lastTurn.error_text || "turn failed";
+            } else if (lastTurn.status === "paused_at_cap") {
+              statusText = "paused_at_cap";
+              pausedAtCap = true;
+            } else if (lastTurn.status === "stopped") {
+              statusText = "stopped";
+            } else {
+              statusText = lastTurn.status;
+            }
+          }
+          if (startSeq > 0) {
+            const evRows = db
+              .prepare("SELECT event_type, payload_json FROM turn_events WHERE session_id = ? AND seq >= ? AND event_type IN ('tool_call','tool_result','circuit_breaker') ORDER BY seq ASC")
+              .all(activeSession.id, startSeq) as Array<{ event_type: string; payload_json: string }>;
+            for (const ev of evRows) {
+              try {
+                const p = JSON.parse(ev.payload_json) as Record<string, unknown>;
+                const args = (p.args && typeof p.args === "object" ? p.args : {}) as Record<string, unknown>;
+                const tgt = String(p.target || args.path || args.file || args.branch || args.source_branch || args.dir || "");
+                if (ev.event_type === "tool_call") {
+                  toolEvents.push({ label: `→ ${String(p.name || "")}${tgt ? ` ${tgt}` : ""}`, ok: null });
+                } else if (ev.event_type === "tool_result") {
+                  toolEvents.push({
+                    label: `${p.ok ? "✓ " : "✗ "}${String(p.name || "")}${tgt ? ` ${tgt}` : ""}${p.error ? `: ${String(p.error)}` : ""}`,
+                    ok: Boolean(p.ok),
+                  });
+                } else if (ev.event_type === "circuit_breaker") {
+                  toolEvents.push({
+                    label: `⚠ circuit breaker on ${String(p.tool || "")}${tgt ? ` ${tgt}` : ""}: ${String(p.error || "")}`,
+                    ok: false,
+                  });
+                }
+              } catch {}
+            }
+          }
         }
-        return sendHtml(res, 200, renderChatPage({ username: user.username, sessions, activeSession, messages, approvals, lastSeq }));
+        const rawDefaultMax = Number(process.env.CHAT_MAX_TOKENS ?? "8192");
+        const defaultMaxTokens = Number.isFinite(rawDefaultMax) && rawDefaultMax >= 0 ? Math.floor(rawDefaultMax) : 8192;
+        return sendHtml(
+          res,
+          200,
+          renderChatPage({
+            username: user.username,
+            sessions,
+            activeSession,
+            messages,
+            approvals,
+            lastSeq,
+            isStreaming,
+            statusText,
+            errorBanner,
+            pausedAtCap,
+            toolEvents,
+            maxTokens: defaultMaxTokens,
+          }),
+        );
       }
 
       if (method === "GET" && pathname === "/metrics") {
@@ -397,8 +468,14 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             content?: string;
             model?: string;
             extra_steps?: number;
+            max_tokens?: number;
           };
           const model = body.model ?? "openrouter/auto";
+          const rawMaxTokens = Number(body.max_tokens);
+          const maxTokens =
+            body.max_tokens !== undefined && Number.isFinite(rawMaxTokens) && rawMaxTokens >= 0
+              ? Math.floor(rawMaxTokens)
+              : undefined;
           db.prepare("UPDATE sessions SET model = ?, updated_at = datetime('now') WHERE id = ?").run(model, sessionId);
 
           if (action === "messages") {
@@ -415,7 +492,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           const stepLimit = action === "continue" ? Number(body.extra_steps ?? 5) : 10;
           try {
             const turnId = turns.startTurn(sessionId, model, stepLimit, async ({ turnId: tid, signal, emit }) => {
-              return runChatTurn(agentDeps, { sessionId, turnId: tid, model, stepLimit, signal, emit });
+              return runChatTurn(agentDeps, { sessionId, turnId: tid, model, stepLimit, maxTokens, signal, emit });
             });
             return sendJson(res, 202, { ok: true, turn_id: turnId });
           } catch (err) {

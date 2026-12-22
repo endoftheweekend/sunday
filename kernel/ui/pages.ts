@@ -148,6 +148,12 @@ export function renderChatPage(opts: {
   messages: ChatMessageRow[];
   approvals: PendingApprovalRow[];
   lastSeq?: number;
+  isStreaming?: boolean;
+  statusText?: string;
+  errorBanner?: string;
+  pausedAtCap?: boolean;
+  toolEvents?: Array<{ label: string; ok: boolean | null }>;
+  maxTokens?: number;
 }): string {
   const headExtra = `
     <script defer src="https://unpkg.com/marked@15.0.6/marked.min.js"></script>
@@ -163,6 +169,12 @@ export function renderChatPage(opts: {
     messages: opts.messages,
     approvals: opts.approvals,
     lastSeq: opts.lastSeq ?? 0,
+    isStreaming: Boolean(opts.isStreaming),
+    statusText: opts.statusText ?? "",
+    errorBanner: opts.errorBanner ?? "",
+    pausedAtCap: Boolean(opts.pausedAtCap),
+    toolEvents: opts.toolEvents ?? [],
+    maxTokens: opts.maxTokens ?? 8192,
   }).replaceAll("<", "\\u003c");
 
   const sidebarItems = opts.sessions.map((s) => {
@@ -205,6 +217,10 @@ export function renderChatPage(opts: {
               <option :value="m.id" x-text="formatModelLabel(m)"></option>
             </template>
           </select>
+          <label class="tile-meta" style="display:flex;gap:0.35rem;align-items:center" title="Output token cap sent to OpenRouter (0 = omit)">
+            <span>Max tokens</span>
+            <input type="number" min="0" step="256" placeholder="0 = auto" x-model.number="maxTokens" @change="saveMaxTokens()" style="width:92px">
+          </label>
           <span class="badge" x-show="streaming">streaming…</span>
           <button class="btn btn-sm btn-danger" x-show="streaming" @click="stopTurn()">Stop</button>
           <button class="btn btn-sm" x-show="pausedAtCap" :disabled="isBusy" @click="continueTurn()">Continue (+5 steps)</button>
@@ -260,19 +276,28 @@ export function renderChatPage(opts: {
         return {
           sessionId: boot.sessionId || "",
           model: boot.model || "openrouter/auto",
+          maxTokens: (() => {
+            const rawSaved = localStorage.getItem("sunday.maxTokens");
+            const fallback = Number(boot.maxTokens ?? 8192);
+            if (rawSaved !== null && rawSaved !== "") {
+              const saved = Number(rawSaved);
+              if (Number.isFinite(saved) && saved >= 0) return Math.floor(saved);
+            }
+            return Number.isFinite(fallback) && fallback >= 0 ? Math.floor(fallback) : 8192;
+          })(),
           modelQuery: "",
           models: [],
           messages: boot.messages || [],
           approvals: boot.approvals || [],
           decidingApprovalId: "",
           liveBuffer: "",
-          toolEvents: [],
-          errorBanner: "",
+          toolEvents: boot.toolEvents || [],
+          errorBanner: boot.errorBanner || "",
           draft: "",
-          streaming: false,
+          streaming: Boolean(boot.isStreaming),
           sending: false,
-          pausedAtCap: false,
-          statusText: "",
+          pausedAtCap: Boolean(boot.pausedAtCap),
+          statusText: boot.statusText || "",
           lastSeq: boot.lastSeq || 0,
           es: null,
           get isBusy() {
@@ -386,6 +411,12 @@ export function renderChatPage(opts: {
               } catch {}
             };
           },
+          saveMaxTokens() {
+            const raw = Number(this.maxTokens);
+            const v = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0;
+            this.maxTokens = v;
+            try { localStorage.setItem("sunday.maxTokens", String(v)); } catch {}
+          },
           async sendMessage() {
             const text = this.draft.trim();
             if (!text || this.isBusy) return;
@@ -398,7 +429,7 @@ export function renderChatPage(opts: {
               const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/messages", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content: text, model: this.model }),
+                body: JSON.stringify({ content: text, model: this.model, max_tokens: this.maxTokens }),
               });
               if (res.ok) {
                 this.streaming = true;
@@ -421,7 +452,7 @@ export function renderChatPage(opts: {
               const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/continue", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ model: this.model, extra_steps: 5 }),
+                body: JSON.stringify({ model: this.model, extra_steps: 5, max_tokens: this.maxTokens }),
               });
               if (res.ok) {
                 this.streaming = true;
