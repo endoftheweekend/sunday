@@ -66,6 +66,10 @@ test("Policy Gate blocks traversal, symlink escape, frozen core, and tampered di
     assert.throws(() => assertMutableControlRepoPath("scripts/sunday-ctl"), PolicyError);
     assert.doesNotThrow(() => assertMutableControlRepoPath("kernel/ui/home.ts"));
     assert.doesNotThrow(() => assertMutableControlRepoPath("kernel/features/custom.ts"));
+    assert.doesNotThrow(() => assertMutableControlRepoPath("docs/new-guide.md"));
+    assert.doesNotThrow(() => assertMutableControlRepoPath("plans/ui-refresh.md"));
+    assert.throws(() => assertMutableControlRepoPath("docs/script.sh"), PolicyError);
+    assert.throws(() => assertMutableControlRepoPath("plans/run.ts"), PolicyError);
 
     const hash = computeDiffSha256("diff --git a/x b/x");
     assert.doesNotThrow(() => verifyDiffSha256(hash, "diff --git a/x b/x"));
