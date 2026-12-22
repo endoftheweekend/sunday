@@ -342,8 +342,8 @@ export async function gitCommitSafe(
   if (!cleanMsg) throw new PolicyError("empty_commit_message", 400);
 
   const dir = resolveScopeRoot(cfg, scope, appName);
-  // Keep raw leading status space so ' M kernel/...' does not lose its first filename character.
-  const statusOut = await runGit(dir, ["status", "--porcelain"], cfg, false, false);
+  // Keep raw leading status space and expand untracked dirs (-uall) so policy checks actual filenames.
+  const statusOut = await runGit(dir, ["status", "--porcelain", "-uall"], cfg, false, false);
   const changedFiles = statusOut
     .split(/\r?\n/)
     .filter((line) => line.length >= 4)

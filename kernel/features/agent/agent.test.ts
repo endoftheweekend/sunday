@@ -244,9 +244,14 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     const modCommitRes = await gitCommitSafe(sbCfg, "staging", "modify tracked ui file");
     assert.match(modCommitRes, /modify tracked ui file/);
 
+    fs.mkdirSync(path.join(root, "plans"), { recursive: true });
+    fs.writeFileSync(path.join(root, "plans/demo.md"), "# Plan\n");
+    const planCommitRes = await gitCommitSafe(sbCfg, "staging", "add demo plan");
+    assert.match(planCommitRes, /add demo plan/);
+
     const logRes = await gitLog(sbCfg, "staging", 2);
+    assert.match(logRes, /add demo plan/);
     assert.match(logRes, /modify tracked ui file/);
-    assert.match(logRes, /ui tweak/);
     assert.equal(logRes.trim().split("\n").length, 2);
 
     await assert.rejects(() => gitFetchViaSentinel(sbCfg, "templates"), PolicyError);
