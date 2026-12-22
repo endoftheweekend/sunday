@@ -79,7 +79,10 @@ export function assertMutableControlRepoPath(relPath: string): void {
       throw new PolicyError(`frozen_core_blocked:${clean}`);
     }
   }
-  const allowedEvolvable = clean.startsWith("kernel/ui/") || clean.startsWith("kernel/features/");
+  const allowedEvolvable =
+    clean.startsWith("kernel/ui/") ||
+    clean.startsWith("kernel/features/") ||
+    ((clean.startsWith("docs/") || clean.startsWith("plans/")) && clean.endsWith(".md"));
   if (!allowedEvolvable) {
     throw new PolicyError(`path_not_evolvable:${clean}`);
   }
