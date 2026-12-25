@@ -1,5 +1,5 @@
 import type { AppRegistry } from "../core/registry/index.js";
-import { esc, layout } from "./layout.js";
+import { esc, layout, themeToggle } from "./layout.js";
 
 export function renderMetricsPage(opts: { username: string; registry: AppRegistry }): string {
   const registeredApps = Object.keys(opts.registry.apps);
@@ -13,7 +13,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
     <nav>
       <a href="/chat" class="btn btn-sm">Chat</a>
       <span class="tile-meta">${esc(opts.username)}</span>
-      <div class="theme-toggle"><button type="button" data-theme-toggle>🌓</button></div>
+      ${themeToggle()}
       <form method="post" action="/logout"><button class="btn btn-sm" type="submit">Logout</button></form>
     </nav>
   </header>

@@ -152,22 +152,27 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .topbar nav { display: flex; gap: 1rem; align-items: center; }
 
-.theme-toggle {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
+.theme-toggle { display: flex; align-items: center; font-size: 0.85rem; color: var(--muted); }
 .theme-toggle button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
   background: transparent;
-  border: none;
+  border: 1px solid transparent;
   color: inherit;
   cursor: pointer;
-  padding: 0.2rem;
-  border-radius: 4px;
+  padding: 0;
+  border-radius: 7px;
+  transition: background var(--transition), border-color var(--transition);
 }
-.theme-toggle button:hover { background: var(--panel-hover); }
+.theme-toggle button:hover { background: var(--panel-hover); border-color: var(--border); }
+.theme-toggle button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.theme-icon { flex: none; }
+.theme-icon-moon { display: none; }
+[data-theme="light"] .theme-icon-sun { display: none; }
+[data-theme="light"] .theme-icon-moon { display: block; }
 
 .chat-layout {
   display: grid;

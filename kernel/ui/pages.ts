@@ -1,5 +1,5 @@
 import type { AppRegistry } from "../core/registry/index.js";
-import { esc, layout } from "./layout.js";
+import { esc, layout, themeToggle } from "./layout.js";
 
 export function renderLoginPage(error = ""): string {
   const errHtml = error ? `<p class="error-banner">${esc(error)}</p>` : "";
@@ -59,7 +59,7 @@ export function renderHomePage(registry: AppRegistry, username: string): string 
       <strong>sunday</strong>
       <nav>
         <span class="tile-meta">${esc(username)}</span>
-        <div class="theme-toggle"><button type="button" data-theme-toggle>🌓</button></div>
+        ${themeToggle()}
         <form method="post" action="/logout"><button class="btn btn-sm" type="submit">Logout</button></form>
       </nav>
     </header>
@@ -161,7 +161,7 @@ export function renderChatPage(opts: {
       </div>
       <nav>
         <span class="tile-meta">${esc(opts.username)}</span>
-        <div class="theme-toggle"><button type="button" data-theme-toggle>🌓</button></div>
+        ${themeToggle()}
         <form method="post" action="/logout"><button class="btn btn-sm" type="submit">Logout</button></form>
       </nav>
     </header>
