@@ -45,6 +45,12 @@ export function layout(title: string, body: string, opts: { headExtra?: string }
         try { localStorage.setItem(key,next); } catch(err){}
         apply(next); syncButtons(); notify(next);
       });
+      var mql = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+      if (mql) {
+        var onSystem = function(){ if(!stored()){ var t=resolve(); apply(t); syncButtons(); notify(t); } };
+        if (mql.addEventListener) mql.addEventListener("change", onSystem);
+        else if (mql.addListener) mql.addListener(onSystem);
+      }
     })();
   </script>
 </head>
