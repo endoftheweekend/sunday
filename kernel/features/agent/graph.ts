@@ -917,12 +917,21 @@ export async function runChatTurn(
     );
     recordChatUsage(deps.db, opts.model, out.usage);
 
+    const safeText = redactSecrets(out.text).trim();
+    const persistAssistant = (): void => {
+      const seq = nextMessageSeq(deps.db, opts.sessionId);
+      deps.db
+        .prepare("INSERT INTO messages (id, session_id, seq, role, content) VALUES (?, ?, ?, 'assistant', ?)")
+        .run(crypto.randomUUID(), opts.sessionId, seq, safeText);
+      opts.emit("assistant_done", { seq, content: safeText });
+    };
+
     if (out.toolCalls.length === 0) {
-      const safeText = redactSecrets(out.text).trim();
       if (!safeText) {
         const reason = out.finishReason || "empty";
         throw new Error(`model_empty_response (finish_reason=${reason}): try raising Max tokens or switching models`);
       }
+      persistAssistant();
       if (intentNudges < 2 && step < opts.stepLimit && looksLikeUnfinishedIntent(safeText)) {
         intentNudges++;
         promptMessages.push({ role: "assistant", content: safeText });
@@ -933,12 +942,12 @@ export async function runChatTurn(
         opts.emit("tool_result", { name: "auto_continue", ok: true, cached: false });
         continue;
       }
-      const seq = nextMessageSeq(deps.db, opts.sessionId);
-      deps.db
-        .prepare("INSERT INTO messages (id, session_id, seq, role, content) VALUES (?, ?, ?, 'assistant', ?)")
-        .run(crypto.randomUUID(), opts.sessionId, seq, safeText);
-      opts.emit("assistant_done", { seq, content: safeText });
       return "completed";
+    }
+
+    if (safeText) {
+      persistAssistant();
+      promptMessages.push({ role: "assistant", content: safeText });
     }
 
     for (const tc of out.toolCalls) {

@@ -472,6 +472,36 @@ test("runChatTurn rejects empty finish_reason=length responses and deduplicates 
       ),
       true,
     );
+
+    const capSentinel = {
+      async chatCompletions() {
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"Working through files now...","tool_calls":[{"index":0,"id":"c1","function":{"name":"list_apps","arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const capEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const capStatus = await runChatTurn(
+      { ...deps, sentinel: capSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 1,
+        signal: new AbortController().signal,
+        emit: (type, payload) => capEvents.push({ type, payload }),
+      },
+    );
+    assert.equal(capStatus, "paused_at_cap");
+    assert.equal(
+      capEvents.some((e) => e.type === "assistant_done" && e.payload.content === "Working through files now..."),
+      true,
+    );
+    const savedRow = db
+      .prepare("SELECT content FROM messages WHERE session_id = 's1' AND role = 'assistant' ORDER BY seq DESC LIMIT 1")
+      .get() as { content: string } | undefined;
+    assert.equal(savedRow?.content, "Working through files now...");
   } finally {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });
