@@ -6,7 +6,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
   return layout(
     "Metrics",
     `<header class="topbar">
-    <div style="display:flex;gap:1rem;align-items:center">
+    <div class="flex items-center gap-4">
       <a href="/"><strong>sunday</strong></a>
       <span class="tile-meta">/metrics</span>
     </div>
@@ -50,7 +50,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
           <option value="60">60s</option>
         </select>
         <button type="button" class="btn btn-sm btn-primary" :disabled="loading" @click="refreshNow()">
-          <span :class="loading ? 'spin' : ''" style="display:inline-block">↻</span>
+          <span :class="loading ? 'spin' : ''">↻</span>
           <span x-text="loading ? 'Refreshing' : 'Refresh'"></span>
         </button>
         <span class="tile-meta" :title="lastUpdatedExact" x-text="lastUpdatedLabel"></span>
@@ -70,8 +70,8 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
       <span class="error-banner" x-show="rangeError" x-text="rangeError"></span>
     </section>
 
-    <div class="error-banner" x-show="fetchError" x-text="fetchError" style="margin-top:0.75rem"></div>
-    <div class="tile-meta" x-show="collectingHint" x-text="collectingHint" style="margin-top:0.5rem"></div>
+    <div class="error-banner mt-3" x-show="fetchError" x-text="fetchError"></div>
+    <div class="tile-meta mt-2" x-show="collectingHint" x-text="collectingHint"></div>
 
     <section class="kpi-grid">
       <article class="tile kpi-card">
@@ -111,8 +111,8 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
       </article>
     </section>
 
-    <div class="error-banner" x-show="snapshot?.deployer_error" x-text="'Deployer: ' + snapshot?.deployer_error" style="margin-top:0.75rem"></div>
-    <div class="error-banner" x-show="snapshot?.openrouter_error" x-text="'OpenRouter: ' + snapshot?.openrouter_error" style="margin-top:0.25rem"></div>
+    <div class="error-banner mt-3" x-show="snapshot?.deployer_error" x-text="'Deployer: ' + snapshot?.deployer_error"></div>
+    <div class="error-banner mt-1" x-show="snapshot?.openrouter_error" x-text="'OpenRouter: ' + snapshot?.openrouter_error"></div>
 
     <section class="chart-grid">
       <article class="tile chart-card">
@@ -204,7 +204,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
                   <td x-text="Number(c.memory_mb || 0).toFixed(1) + ' / ' + Number(c.memory_limit_mb || 0).toFixed(0) + ' MB'"></td>
                   <td x-text="c.pids ?? 0"></td>
                   <td>
-                    <div style="display:flex;gap:0.35rem">
+                    <div class="flex gap-1">
                       <form method="post" :action="'/api/apps/' + encodeURIComponent(c.app) + '/restart'">
                         <button class="btn btn-sm" type="submit">Restart</button>
                       </form>
