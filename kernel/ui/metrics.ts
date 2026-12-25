@@ -1,38 +1,11 @@
 import type { AppRegistry } from "../core/registry/index.js";
-
-function esc(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
+import { esc, layout } from "./layout.js";
 
 export function renderMetricsPage(opts: { username: string; registry: AppRegistry }): string {
   const registeredApps = Object.keys(opts.registry.apps);
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Metrics · sunday</title>
-  <link rel="stylesheet" href="/static/app.css">
-  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
-  <script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
-  <script>
-    (function(){
-      var key="theme", store=localStorage.getItem(key), sys=window.matchMedia("(prefers-color-scheme: dark)").matches;
-      var want = store ? store === "dark" : sys;
-      if(want) document.documentElement.setAttribute("data-theme","dark");
-      else document.documentElement.removeAttribute("data-theme");
-      window.addEventListener("storage", function(e){ if(e.key===key){ if(e.newValue==="dark") document.documentElement.setAttribute("data-theme","dark"); else document.documentElement.removeAttribute("data-theme");} });
-      document.addEventListener("click", function(ev){ var b=ev.target.closest("[data-theme-toggle]"); if(!b)return; var isDark=document.documentElement.getAttribute("data-theme")==="dark"; if(isDark){document.documentElement.removeAttribute("data-theme");localStorage.setItem(key,"light");}else{document.documentElement.setAttribute("data-theme","dark");localStorage.setItem(key,"dark");} });
-    })();
-  </script>
-</head>
-<body>
-  <header class="topbar">
+  return layout(
+    "Metrics",
+    `<header class="topbar">
     <div style="display:flex;gap:1rem;align-items:center">
       <a href="/"><strong>sunday</strong></a>
       <span class="tile-meta">/metrics</span>
@@ -406,6 +379,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
 
           document.addEventListener("visibilitychange", () => this.resetPoller());
           window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => this.renderCharts());
+          window.addEventListener("sunday:theme-changed", () => this.renderCharts());
 
           agoTimer = setInterval(() => this.updateAgoLabel(), 1000);
           this.refreshNow();
@@ -661,7 +635,9 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
         },
       };
     }
-  </script>
-</body>
-</html>`;
+  </script>`,
+    {
+      headExtra: `<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>`,
+    },
+  );
 }
