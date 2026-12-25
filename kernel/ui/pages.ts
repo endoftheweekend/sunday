@@ -397,13 +397,25 @@ export function renderChatPage(opts: {
                   this.scrollBottom();
                 } else if (data.event_type === "turn_finished") {
                   this.streaming = false;
+                  if (this.liveBuffer.trim()) {
+                    this.messages.push({ seq: 0, role: "assistant", content: this.liveBuffer });
+                    this.liveBuffer = "";
+                  }
                   if (data.payload.status === "paused_at_cap") this.pausedAtCap = true;
                   this.statusText = data.payload.status;
                 } else if (data.event_type === "turn_stopped") {
                   this.streaming = false;
+                  if (this.liveBuffer.trim()) {
+                    this.messages.push({ seq: 0, role: "assistant", content: this.liveBuffer });
+                    this.liveBuffer = "";
+                  }
                   this.statusText = "stopped";
                 } else if (data.event_type === "turn_error") {
                   this.streaming = false;
+                  if (this.liveBuffer.trim()) {
+                    this.messages.push({ seq: 0, role: "assistant", content: this.liveBuffer });
+                    this.liveBuffer = "";
+                  }
                   const errMsg = String(data.payload.error || "unknown");
                   this.errorBanner = errMsg;
                   this.statusText = "error";
