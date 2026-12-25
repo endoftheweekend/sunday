@@ -1,48 +1,12 @@
 import type { AppRegistry } from "../core/registry/index.js";
-
-function esc(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function layout(title: string, body: string, opts: { headExtra?: string } = {}): string {
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${esc(title)} · sunday</title>
-  <link rel="stylesheet" href="/static/app.css">
-  ${opts.headExtra ?? ""}
-  <script defer src="https://unpkg.com/htmx.org@2.0.4"></script>
-  <script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
-  <script>
-    (function(){
-      var key="theme", store=localStorage.getItem(key), sys=window.matchMedia("(prefers-color-scheme: dark)").matches;
-      var want = store ? store === "dark" : sys;
-      if(want) document.documentElement.setAttribute("data-theme","dark");
-      else document.documentElement.removeAttribute("data-theme");
-      window.addEventListener("storage", function(e){ if(e.key===key){ if(e.newValue==="dark") document.documentElement.setAttribute("data-theme","dark"); else document.documentElement.removeAttribute("data-theme");} });
-      document.addEventListener("click", function(ev){ var b=ev.target.closest("[data-theme-toggle]"); if(!b)return; var isDark=document.documentElement.getAttribute("data-theme")==="dark"; if(isDark){document.documentElement.removeAttribute("data-theme");localStorage.setItem(key,"light");}else{document.documentElement.setAttribute("data-theme","dark");localStorage.setItem(key,"dark");} });
-    })();
-  </script>
-</head>
-<body>
-${body}
-</body>
-</html>`;
-}
+import { esc, layout, themeToggle } from "./layout.js";
 
 export function renderLoginPage(error = ""): string {
   const errHtml = error ? `<p class="error-banner">${esc(error)}</p>` : "";
   return layout(
     "Sign in",
     `<main class="auth-card">
-      <h1 style="margin-top:0">sunday</h1>
+      <h1 class="mt-0">sunday</h1>
       <p class="tile-meta">Personal OS control plane</p>
       ${errHtml}
       <form method="post" action="/api/auth/login">
@@ -58,7 +22,7 @@ export function renderLoginPage(error = ""): string {
           <label for="totp">2FA Code (TOTP)</label>
           <input id="totp" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
         </div>
-        <button class="btn btn-primary" type="submit" style="width:100%">Sign in</button>
+        <button class="btn btn-primary w-full" type="submit">Sign in</button>
       </form>
     </main>`,
   );
@@ -68,7 +32,7 @@ export function renderHomePage(registry: AppRegistry, username: string): string 
   const dynamicApps = Object.values(registry.apps).map((app) => {
     const badgeClass = app.status === "running" ? "badge badge-ok" : "badge";
     return `<article class="tile">
-      <div style="display:flex;justify-content:space-between;align-items:center">
+      <div class="flex items-center justify-between">
         <a class="tile-title" href="${esc(app.route)}" target="_blank" rel="noopener noreferrer">${esc(app.title)}</a>
         <span class="${badgeClass}">${esc(app.status)}</span>
       </div>
@@ -95,12 +59,12 @@ export function renderHomePage(registry: AppRegistry, username: string): string 
       <strong>sunday</strong>
       <nav>
         <span class="tile-meta">${esc(username)}</span>
-        <div class="theme-toggle"><button type="button" data-theme-toggle>🌓</button></div>
+        ${themeToggle()}
         <form method="post" action="/logout"><button class="btn btn-sm" type="submit">Logout</button></form>
       </nav>
     </header>
     <main class="container">
-      <h1 style="margin:0">Apps</h1>
+      <h1 class="m-0">Apps</h1>
       <section class="grid">
         <article class="tile">
           <div class="tile-title"><a href="/chat">Chat</a></div>
@@ -180,8 +144,8 @@ export function renderChatPage(opts: {
   const sidebarItems = opts.sessions.map((s) => {
     const activeClass = s.id === sid ? "session-item active" : "session-item";
     return `<div class="${activeClass}">
-      <a href="/chat?session=${encodeURIComponent(s.id)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</a>
-      <div style="display:flex;gap:0.25rem">
+      <a class="truncate" href="/chat?session=${encodeURIComponent(s.id)}">${esc(s.title)}</a>
+      <div class="flex gap-1">
         <form method="post" action="/api/sessions/${encodeURIComponent(s.id)}/fork"><button class="btn btn-sm" title="Fork">⑂</button></form>
         <form method="post" action="/api/sessions/${encodeURIComponent(s.id)}/archive"><button class="btn btn-sm" title="Archive">×</button></form>
       </div>
@@ -191,35 +155,35 @@ export function renderChatPage(opts: {
   return layout(
     "Chat",
     `<header class="topbar">
-      <div style="display:flex;gap:1rem;align-items:center">
+      <div class="flex items-center gap-4">
         <a href="/"><strong>sunday</strong></a>
         <span class="tile-meta">/chat</span>
       </div>
       <nav>
         <span class="tile-meta">${esc(opts.username)}</span>
-        <div class="theme-toggle"><button type="button" data-theme-toggle>🌓</button></div>
+        ${themeToggle()}
         <form method="post" action="/logout"><button class="btn btn-sm" type="submit">Logout</button></form>
       </nav>
     </header>
     <div class="chat-layout" x-data="sundayChat()" x-init="init()">
       <aside class="sidebar">
         <form method="post" action="/api/sessions">
-          <button class="btn btn-primary" style="width:100%" type="submit">+ New Session</button>
+          <button class="btn btn-primary w-full" type="submit">+ New Session</button>
         </form>
         ${sidebarItems}
       </aside>
       <section class="chat-main">
         <div class="chat-toolbar">
-          <input type="search" x-model="modelQuery" placeholder="Filter OpenRouter models..." style="width:200px">
-          <select x-model="model" style="max-width:340px">
+          <input type="search" x-model="modelQuery" placeholder="Filter OpenRouter models...">
+          <select x-model="model">
             <option :value="model" x-text="model"></option>
             <template x-for="m in filteredModels" :key="m.id">
               <option :value="m.id" x-text="formatModelLabel(m)"></option>
             </template>
           </select>
-          <label class="tile-meta" style="display:flex;gap:0.35rem;align-items:center" title="Output token cap sent to OpenRouter (0 = omit)">
+          <label class="tile-meta" title="Output token cap sent to OpenRouter (0 = omit)">
             <span>Max tokens</span>
-            <input type="number" min="0" step="256" placeholder="0 = auto" x-model.number="maxTokens" @change="saveMaxTokens()" style="width:92px">
+            <input type="number" min="0" step="256" placeholder="0 = auto" x-model.number="maxTokens" @change="saveMaxTokens()">
           </label>
           <span class="badge" x-show="streaming">streaming…</span>
           <button class="btn btn-sm btn-danger" x-show="streaming" @click="stopTurn()">Stop</button>
@@ -250,7 +214,7 @@ export function renderChatPage(opts: {
               <div class="tile-meta" x-text="ap.summary"></div>
               <div class="tile-meta">SHA-256: <code x-text="ap.diff_sha256"></code></div>
               <pre x-text="ap.diff_text"></pre>
-              <div style="display:flex;gap:0.5rem">
+              <div class="flex gap-2">
                 <button class="btn btn-primary btn-sm" :disabled="isBusy" @click="decideApproval(ap.id, true)" x-text="decidingApprovalId === ap.id ? 'Working...' : 'Approve'"></button>
                 <button class="btn btn-danger btn-sm" :disabled="isBusy" @click="decideApproval(ap.id, false)">Reject</button>
               </div>
@@ -262,7 +226,7 @@ export function renderChatPage(opts: {
             <textarea x-model="draft" @keydown.meta.enter.prevent="sendMessage()" @keydown.ctrl.enter.prevent="sendMessage()" placeholder="Ask sunday to build, inspect, or deploy..."></textarea>
             <button class="btn btn-primary" :disabled="isBusy" @click="sendMessage()">Send</button>
           </div>
-          <div style="display:flex;gap:0.75rem;align-items:center">
+          <div class="flex items-center gap-3">
             <input type="file" @change="uploadAttachment($event)" accept="image/*,.pdf,.txt,.md,.json">
             <span class="tile-meta" x-text="statusText"></span>
           </div>
@@ -324,7 +288,7 @@ export function renderChatPage(opts: {
               return window.DOMPurify ? window.DOMPurify.sanitize(raw) : raw;
             }
             const escaped = String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            return '<div style="white-space:pre-wrap">' + escaped + "</div>";
+            return '<div class="pre-wrap">' + escaped + "</div>";
           },
           async init() {
             this.connectStream();

@@ -1,46 +1,19 @@
 import type { AppRegistry } from "../core/registry/index.js";
-
-function esc(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
+import { esc, layout, themeToggle } from "./layout.js";
 
 export function renderMetricsPage(opts: { username: string; registry: AppRegistry }): string {
   const registeredApps = Object.keys(opts.registry.apps);
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Metrics · sunday</title>
-  <link rel="stylesheet" href="/static/app.css">
-  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
-  <script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
-  <script>
-    (function(){
-      var key="theme", store=localStorage.getItem(key), sys=window.matchMedia("(prefers-color-scheme: dark)").matches;
-      var want = store ? store === "dark" : sys;
-      if(want) document.documentElement.setAttribute("data-theme","dark");
-      else document.documentElement.removeAttribute("data-theme");
-      window.addEventListener("storage", function(e){ if(e.key===key){ if(e.newValue==="dark") document.documentElement.setAttribute("data-theme","dark"); else document.documentElement.removeAttribute("data-theme");} });
-      document.addEventListener("click", function(ev){ var b=ev.target.closest("[data-theme-toggle]"); if(!b)return; var isDark=document.documentElement.getAttribute("data-theme")==="dark"; if(isDark){document.documentElement.removeAttribute("data-theme");localStorage.setItem(key,"light");}else{document.documentElement.setAttribute("data-theme","dark");localStorage.setItem(key,"dark");} });
-    })();
-  </script>
-</head>
-<body>
-  <header class="topbar">
-    <div style="display:flex;gap:1rem;align-items:center">
+  return layout(
+    "Metrics",
+    `<header class="topbar">
+    <div class="flex items-center gap-4">
       <a href="/"><strong>sunday</strong></a>
       <span class="tile-meta">/metrics</span>
     </div>
     <nav>
       <a href="/chat" class="btn btn-sm">Chat</a>
       <span class="tile-meta">${esc(opts.username)}</span>
-      <div class="theme-toggle"><button type="button" data-theme-toggle>🌓</button></div>
+      ${themeToggle()}
       <form method="post" action="/logout"><button class="btn btn-sm" type="submit">Logout</button></form>
     </nav>
   </header>
@@ -77,7 +50,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
           <option value="60">60s</option>
         </select>
         <button type="button" class="btn btn-sm btn-primary" :disabled="loading" @click="refreshNow()">
-          <span :class="loading ? 'spin' : ''" style="display:inline-block">↻</span>
+          <span :class="loading ? 'spin' : ''">↻</span>
           <span x-text="loading ? 'Refreshing' : 'Refresh'"></span>
         </button>
         <span class="tile-meta" :title="lastUpdatedExact" x-text="lastUpdatedLabel"></span>
@@ -97,8 +70,8 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
       <span class="error-banner" x-show="rangeError" x-text="rangeError"></span>
     </section>
 
-    <div class="error-banner" x-show="fetchError" x-text="fetchError" style="margin-top:0.75rem"></div>
-    <div class="tile-meta" x-show="collectingHint" x-text="collectingHint" style="margin-top:0.5rem"></div>
+    <div class="error-banner mt-3" x-show="fetchError" x-text="fetchError"></div>
+    <div class="tile-meta mt-2" x-show="collectingHint" x-text="collectingHint"></div>
 
     <section class="kpi-grid">
       <article class="tile kpi-card">
@@ -138,8 +111,8 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
       </article>
     </section>
 
-    <div class="error-banner" x-show="snapshot?.deployer_error" x-text="'Deployer: ' + snapshot?.deployer_error" style="margin-top:0.75rem"></div>
-    <div class="error-banner" x-show="snapshot?.openrouter_error" x-text="'OpenRouter: ' + snapshot?.openrouter_error" style="margin-top:0.25rem"></div>
+    <div class="error-banner mt-3" x-show="snapshot?.deployer_error" x-text="'Deployer: ' + snapshot?.deployer_error"></div>
+    <div class="error-banner mt-1" x-show="snapshot?.openrouter_error" x-text="'OpenRouter: ' + snapshot?.openrouter_error"></div>
 
     <section class="chart-grid">
       <article class="tile chart-card">
@@ -231,7 +204,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
                   <td x-text="Number(c.memory_mb || 0).toFixed(1) + ' / ' + Number(c.memory_limit_mb || 0).toFixed(0) + ' MB'"></td>
                   <td x-text="c.pids ?? 0"></td>
                   <td>
-                    <div style="display:flex;gap:0.35rem">
+                    <div class="flex gap-1">
                       <form method="post" :action="'/api/apps/' + encodeURIComponent(c.app) + '/restart'">
                         <button class="btn btn-sm" type="submit">Restart</button>
                       </form>
@@ -406,6 +379,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
 
           document.addEventListener("visibilitychange", () => this.resetPoller());
           window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => this.renderCharts());
+          window.addEventListener("sunday:theme-changed", () => this.renderCharts());
 
           agoTimer = setInterval(() => this.updateAgoLabel(), 1000);
           this.refreshNow();
@@ -661,7 +635,9 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
         },
       };
     }
-  </script>
-</body>
-</html>`;
+  </script>`,
+    {
+      headExtra: `<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>`,
+    },
+  );
 }
