@@ -27,6 +27,7 @@ import {
   gitLog,
   gitMergeSafe,
   gitPushBranchViaSentinel,
+  gitRmSafe,
   listSandboxFiles,
   readSandboxFile,
   searchSandboxCode,
@@ -273,6 +274,16 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", "chore/nope"), PolicyError);
     await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", "+feat/ui-tweak"), PolicyError);
     await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", ":feat/ui-tweak"), PolicyError);
+
+    await assert.rejects(() => gitRmSafe(sbCfg, "templates", "plans/demo.md"), PolicyError);
+    await assert.rejects(() => gitRmSafe(sbCfg, "staging", "kernel/core/auth.ts"), PolicyError);
+    await assert.rejects(() => gitRmSafe(sbCfg, "staging", ".env"), PolicyError);
+    await assert.rejects(() => gitRmSafe(sbCfg, "staging", "../x"), PolicyError);
+    await assert.rejects(() => gitRmSafe(sbCfg, "staging", "-rf"), PolicyError);
+    const rmRes = await gitRmSafe(sbCfg, "staging", "plans/demo.md");
+    assert.match(rmRes, /rm 'plans\/demo\.md'/);
+    const rmCommitRes = await gitCommitSafe(sbCfg, "staging", "remove demo plan");
+    assert.match(rmCommitRes, /remove demo plan/);
 
     const db = openDatabase(":memory:");
     db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Cont')").run();
