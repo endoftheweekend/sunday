@@ -20,12 +20,31 @@ export function layout(title: string, body: string, opts: { headExtra?: string }
   <script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
   <script>
     (function(){
-      var key="theme", store=localStorage.getItem(key), sys=window.matchMedia("(prefers-color-scheme: dark)").matches;
-      var want = store ? store === "dark" : sys;
-      if(want) document.documentElement.setAttribute("data-theme","dark");
-      else document.documentElement.removeAttribute("data-theme");
-      window.addEventListener("storage", function(e){ if(e.key===key){ if(e.newValue==="dark") document.documentElement.setAttribute("data-theme","dark"); else document.documentElement.removeAttribute("data-theme");} });
-      document.addEventListener("click", function(ev){ var b=ev.target.closest("[data-theme-toggle]"); if(!b)return; var isDark=document.documentElement.getAttribute("data-theme")==="dark"; if(isDark){document.documentElement.removeAttribute("data-theme");localStorage.setItem(key,"light");}else{document.documentElement.setAttribute("data-theme","dark");localStorage.setItem(key,"dark");} });
+      var key="theme", root=document.documentElement;
+      function stored(){ try { return localStorage.getItem(key); } catch(err){ return null; } }
+      function resolve(){ var s=stored(); if(s==="light"||s==="dark") return s; return (window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark"; }
+      function apply(theme){ root.setAttribute("data-theme",theme); }
+      function notify(theme){ try { window.dispatchEvent(new CustomEvent("sunday:theme-changed",{detail:{theme:theme}})); } catch(err){} }
+      function syncButtons(){
+        var dark = root.getAttribute("data-theme")==="dark";
+        var buttons = document.querySelectorAll("[data-theme-toggle]");
+        for(var i=0;i<buttons.length;i++){
+          buttons[i].setAttribute("aria-pressed", dark ? "true" : "false");
+          buttons[i].setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+        }
+      }
+      apply(resolve());
+      document.addEventListener("DOMContentLoaded", syncButtons);
+      window.addEventListener("storage", function(e){
+        if(e.key===key){ var t=(e.newValue==="light"||e.newValue==="dark")?e.newValue:resolve(); apply(t); syncButtons(); notify(t); }
+      });
+      document.addEventListener("click", function(ev){
+        var b = ev.target && ev.target.closest ? ev.target.closest("[data-theme-toggle]") : null;
+        if(!b) return;
+        var next = root.getAttribute("data-theme")==="dark" ? "light" : "dark";
+        try { localStorage.setItem(key,next); } catch(err){}
+        apply(next); syncButtons(); notify(next);
+      });
     })();
   </script>
 </head>
