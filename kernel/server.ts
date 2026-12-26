@@ -423,6 +423,8 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         }
         const rawDefaultMax = Number(process.env.CHAT_MAX_TOKENS ?? "8192");
         const defaultMaxTokens = Number.isFinite(rawDefaultMax) && rawDefaultMax >= 0 ? Math.floor(rawDefaultMax) : 8192;
+        const rawDefaultSteps = Number(process.env.CHAT_STEP_LIMIT ?? "10");
+        const defaultStepLimit = Number.isFinite(rawDefaultSteps) && rawDefaultSteps >= 0 ? Math.floor(rawDefaultSteps) : 10;
         return sendHtml(
           res,
           200,
@@ -439,6 +441,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             pausedAtCap,
             toolEvents,
             maxTokens: defaultMaxTokens,
+            stepLimit: defaultStepLimit,
           }),
         );
       }
@@ -548,6 +551,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           const body = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8")) as {
             content?: string;
             model?: string;
+            step_limit?: number;
             extra_steps?: number;
             max_tokens?: number;
           };
@@ -579,7 +583,17 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
               }
             }
           }
-          const stepLimit = action === "continue" ? Number(body.extra_steps ?? 5) : 10;
+          const parseStepLimit = (raw: unknown, fallback: number): number => {
+            if (raw === undefined || raw === null || raw === "") return fallback;
+            const n = Number(raw);
+            return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+          };
+          const rawEnvSteps = Number(process.env.CHAT_STEP_LIMIT ?? "10");
+          const envDefaultSteps = Number.isFinite(rawEnvSteps) && rawEnvSteps >= 0 ? Math.floor(rawEnvSteps) : 10;
+          const stepLimit =
+            action === "continue"
+              ? parseStepLimit(body.extra_steps, 5)
+              : parseStepLimit(body.step_limit, envDefaultSteps);
           try {
             const turnId = turns.startTurn(sessionId, model, stepLimit, async ({ turnId: tid, signal, emit }) => {
               return runChatTurn(agentDeps, { sessionId, turnId: tid, model, stepLimit, maxTokens, signal, emit });

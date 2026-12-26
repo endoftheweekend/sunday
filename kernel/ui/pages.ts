@@ -184,6 +184,7 @@ export function renderChatPage(opts: {
   pausedAtCap?: boolean;
   toolEvents?: ChatToolItem[];
   maxTokens?: number;
+  stepLimit?: number;
 }): string {
   const headExtra = `
     <script defer src="https://unpkg.com/marked@15.0.6/marked.min.js"></script>
@@ -207,6 +208,7 @@ export function renderChatPage(opts: {
     pausedAtCap: Boolean(opts.pausedAtCap),
     toolEvents: opts.toolEvents ?? [],
     maxTokens: opts.maxTokens ?? 8192,
+    stepLimit: opts.stepLimit ?? 10,
   }).replaceAll("<", "\\u003c");
 
   const menuBtn = `<button type="button" @click="drawerOpen = !drawerOpen" aria-label="Toggle sessions sidebar"
@@ -314,14 +316,28 @@ export function renderChatPage(opts: {
               <input type="number" min="0" step="256" placeholder="0" x-model.number="maxTokens" @change="saveMaxTokens()"
                 class="h-7 w-16 bg-transparent text-xs font-medium text-[var(--text)] outline-none">
             </label>
+            <label class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--muted)]"
+              title="Initial step cap per turn (0 = unlimited; circuit breaker and Stop stay active)">
+              <span>Steps</span>
+              <input type="number" min="0" step="1" placeholder="0" x-model.number="stepLimit" @change="saveStepPrefs()"
+                class="h-7 w-12 bg-transparent text-xs font-medium text-[var(--text)] outline-none">
+              <span x-show="Number(stepLimit) === 0" x-cloak class="font-semibold text-[var(--accent)]">∞</span>
+            </label>
+            <label class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--muted)]"
+              title="Steps added when clicking Continue (0 = unlimited)">
+              <span>+Steps</span>
+              <input type="number" min="0" step="1" placeholder="0" x-model.number="extraSteps" @change="saveStepPrefs()"
+                class="h-7 w-12 bg-transparent text-xs font-medium text-[var(--text)] outline-none">
+              <span x-show="Number(extraSteps) === 0" x-cloak class="font-semibold text-[var(--accent)]">∞</span>
+            </label>
             <div class="ml-auto flex items-center gap-2">
               <button type="button" x-show="streaming" x-cloak @click="stopTurn()"
                 class="inline-flex h-9 items-center justify-center rounded-full bg-[var(--danger-soft)] px-3.5 text-xs font-medium text-[var(--danger)] transition hover:bg-[var(--danger)] hover:text-white">
                 Stop
               </button>
               <button type="button" x-show="pausedAtCap" x-cloak :disabled="isBusy" @click="continueTurn()"
-                class="inline-flex h-9 items-center justify-center rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3.5 text-xs font-medium text-[var(--accent)] transition hover:bg-[var(--accent)] hover:text-white disabled:opacity-50">
-                Continue (+5 steps)
+                class="inline-flex h-9 items-center justify-center rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3.5 text-xs font-medium text-[var(--accent)] transition hover:bg-[var(--accent)] hover:text-white disabled:opacity-50"
+                x-text="Number(extraSteps) === 0 ? 'Continue (unlimited)' : 'Continue (+' + extraSteps + ' steps)'">
               </button>
             </div>
           </div>
@@ -516,6 +532,23 @@ export function renderChatPage(opts: {
               if (Number.isFinite(saved) && saved >= 0) return Math.floor(saved);
             }
             return Number.isFinite(fallback) && fallback >= 0 ? Math.floor(fallback) : 8192;
+          })(),
+          stepLimit: (() => {
+            const rawSaved = localStorage.getItem("sunday.stepLimit");
+            const fallback = Number(boot.stepLimit ?? 10);
+            if (rawSaved !== null && rawSaved !== "") {
+              const saved = Number(rawSaved);
+              if (Number.isFinite(saved) && saved >= 0) return Math.floor(saved);
+            }
+            return Number.isFinite(fallback) && fallback >= 0 ? Math.floor(fallback) : 10;
+          })(),
+          extraSteps: (() => {
+            const rawSaved = localStorage.getItem("sunday.extraSteps");
+            if (rawSaved !== null && rawSaved !== "") {
+              const saved = Number(rawSaved);
+              if (Number.isFinite(saved) && saved >= 0) return Math.floor(saved);
+            }
+            return 5;
           })(),
           modelQuery: "",
           models: [],
@@ -739,6 +772,16 @@ export function renderChatPage(opts: {
             this.maxTokens = v;
             try { localStorage.setItem("sunday.maxTokens", String(v)); } catch {}
           },
+          saveStepPrefs() {
+            const s = Number(this.stepLimit);
+            const e = Number(this.extraSteps);
+            this.stepLimit = Number.isFinite(s) && s >= 0 ? Math.floor(s) : 0;
+            this.extraSteps = Number.isFinite(e) && e >= 0 ? Math.floor(e) : 0;
+            try {
+              localStorage.setItem("sunday.stepLimit", String(this.stepLimit));
+              localStorage.setItem("sunday.extraSteps", String(this.extraSteps));
+            } catch {}
+          },
           async sendMessage() {
             const text = this.draft.trim();
             if (!text || this.isBusy) return;
@@ -753,7 +796,7 @@ export function renderChatPage(opts: {
               const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/messages", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content: text, model: this.model, max_tokens: this.maxTokens }),
+                body: JSON.stringify({ content: text, model: this.model, max_tokens: this.maxTokens, step_limit: this.stepLimit }),
               });
               const data = await res.json().catch(() => ({}));
               if (res.ok) {
@@ -785,7 +828,7 @@ export function renderChatPage(opts: {
               const res = await fetch("/api/sessions/" + encodeURIComponent(this.sessionId) + "/continue", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ model: this.model, extra_steps: 5, max_tokens: this.maxTokens }),
+                body: JSON.stringify({ model: this.model, extra_steps: this.extraSteps, max_tokens: this.maxTokens }),
               });
               if (res.ok) {
                 this.streaming = true;
