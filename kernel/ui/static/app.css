@@ -9,19 +9,19 @@
   --border-strong: rgba(255, 255, 255, 0.16);
   --text: #eef0f6;
   --muted: #98a2b3;
-  --accent: #f97316;
-  --accent-hover: #fb923c;
-  --accent-soft: rgba(249, 115, 22, 0.14);
-  --amber: #fbbf24;
-  --violet: #a855f7;
-  --cyan: #ec4899;
+  --accent: #d97757;
+  --accent-hover: #e49176;
+  --accent-soft: rgba(217, 119, 87, 0.16);
+  --amber: #e6b873;
+  --violet: #9c82c9;
+  --cyan: #c97a8b;
   --ok: #3fb950;
   --ok-soft: rgba(63, 185, 80, 0.14);
   --warn: #f59e0b;
   --warn-soft: rgba(245, 158, 11, 0.14);
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.14);
-  --user-bubble: #26232e;
+  --user-bubble: #231f24;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -36,19 +36,19 @@
   --border-strong: rgba(15, 23, 42, 0.16);
   --text: #111827;
   --muted: #5b6478;
-  --accent: #ea580c;
-  --accent-hover: #c2410c;
-  --accent-soft: rgba(234, 88, 12, 0.1);
-  --amber: #d97706;
-  --violet: #7c3aed;
-  --cyan: #db2777;
+  --accent: #c25d3d;
+  --accent-hover: #a84d31;
+  --accent-soft: rgba(194, 93, 61, 0.12);
+  --amber: #b88435;
+  --violet: #765ca6;
+  --cyan: #a85a6b;
   --ok: #15803d;
   --ok-soft: rgba(21, 128, 61, 0.1);
   --warn: #b45309;
   --warn-soft: rgba(180, 83, 9, 0.1);
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.1);
-  --user-bubble: #fff1e6;
+  --user-bubble: #f6ebe6;
 }
 
 [x-cloak] { display: none !important; }
@@ -59,9 +59,9 @@ html, body {
 
 .ambient-bg {
   background-image:
-    radial-gradient(640px circle at 18% 8%, rgba(251, 191, 36, 0.11), transparent 60%),
-    radial-gradient(560px circle at 84% 12%, rgba(168, 85, 247, 0.11), transparent 60%),
-    radial-gradient(480px circle at 52% 90%, rgba(249, 115, 22, 0.08), transparent 62%);
+    radial-gradient(640px circle at 18% 8%, rgba(230, 184, 115, 0.08), transparent 60%),
+    radial-gradient(560px circle at 84% 12%, rgba(156, 130, 201, 0.09), transparent 60%),
+    radial-gradient(480px circle at 52% 90%, rgba(217, 119, 87, 0.06), transparent 62%);
 }
 
 .gradient-text {
@@ -181,7 +181,7 @@ html, body {
   inset: -2px;
   border-radius: 1.62rem;
   padding: 2px;
-  background: linear-gradient(120deg, #fbbf24, #f97316, #ec4899, #a855f7, #fbbf24);
+  background: linear-gradient(120deg, #e6b873, #d97757, #c97a8b, #9c82c9, #e6b873);
   background-size: 300% 300%;
   filter: blur(8px);
   opacity: 0;
@@ -201,14 +201,14 @@ html, body {
 .shimmer-bar {
   height: 0.72rem;
   border-radius: 9999px;
-  background: linear-gradient(90deg, var(--surface-2) 15%, rgba(251, 191, 36, 0.32) 38%, rgba(249, 115, 22, 0.36) 52%, rgba(168, 85, 247, 0.28) 66%, var(--surface-2) 85%);
+  background: linear-gradient(90deg, var(--surface-2) 15%, rgba(230, 184, 115, 0.28) 38%, rgba(217, 119, 87, 0.32) 52%, rgba(156, 130, 201, 0.26) 66%, var(--surface-2) 85%);
   background-size: 220% 100%;
   animation: shimmer-slide 1.8s linear infinite;
 }
 
 @keyframes spark-pulse {
-  0%, 100% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.45)); }
-  50% { transform: scale(1.1) rotate(0deg); filter: drop-shadow(0 0 14px rgba(249, 115, 22, 0.75)); }
+  0%, 100% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 6px rgba(230, 184, 115, 0.38)); }
+  50% { transform: scale(1.1) rotate(0deg); filter: drop-shadow(0 0 13px rgba(217, 119, 87, 0.62)); }
 }
 .spark-thinking {
   animation: spark-pulse 1.6s ease-in-out infinite;

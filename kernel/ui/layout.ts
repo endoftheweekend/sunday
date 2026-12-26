@@ -7,7 +7,7 @@ export function esc(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="4" y1="6" x2="28" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#fbbf24"/><stop offset=".55" stop-color="#f97316"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="#0e0f12"/><path d="M6.5 19.5a9.5 9.5 0 0 1 19 0Z" fill="url(#g)"/><rect x="4" y="21.5" width="24" height="2.6" rx="1.3" fill="#e5e7eb"/></svg>`;
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="4" y1="6" x2="28" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#e6b873"/><stop offset=".55" stop-color="#d97757"/><stop offset="1" stop-color="#9c82c9"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="#0e0f12"/><path d="M6.5 19.5a9.5 9.5 0 0 1 19 0Z" fill="url(#g)"/><rect x="4" y="21.5" width="24" height="2.6" rx="1.3" fill="#e5e7eb"/></svg>`;
 
 const FAVICON_DATA_URI = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
 
@@ -15,9 +15,9 @@ export function brandSpark(size = 24, gradId = "sunday-sun"): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0">
   <defs>
     <linearGradient id="${gradId}" x1="4" y1="6" x2="28" y2="24" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#fbbf24"/>
-      <stop offset="0.55" stop-color="#f97316"/>
-      <stop offset="1" stop-color="#a855f7"/>
+      <stop stop-color="#e6b873"/>
+      <stop offset="0.55" stop-color="#d97757"/>
+      <stop offset="1" stop-color="#9c82c9"/>
     </linearGradient>
   </defs>
   <path d="M6.5 19.5a9.5 9.5 0 0 1 19 0Z" fill="url(#${gradId})"/>

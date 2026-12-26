@@ -298,7 +298,7 @@ export function renderMetricsPage(opts: { username: string; registry: AppRegistr
 
   <script>
     function metricsDashboard() {
-      const PALETTE = ["#f97316", "#a855f7", "#fbbf24", "#ec4899", "#3fb950", "#06b6d4", "#f87171"];
+      const PALETTE = ["#d97757", "#9c82c9", "#e6b873", "#c97a8b", "#3fb950", "#06b6d4", "#f87171"];
       const charts = {};
       let activeAbort = null;
       let pollTimer = null;
