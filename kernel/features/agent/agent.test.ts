@@ -554,6 +554,36 @@ test("runChatTurn rejects empty finish_reason=length responses and deduplicates 
     assert.equal(rmEvents.some((e) => e.type === "tool_call" && e.payload.name === "git_rm" && e.payload.target === "plans/obsolete.md"), true);
     assert.equal(rmEvents.some((e) => e.type === "tool_result" && e.payload.name === "git_rm" && e.payload.ok === true && e.payload.target === "plans/obsolete.md"), true);
     assert.equal(fs.existsSync(path.join(tmp, "plans/obsolete.md")), false);
+
+    let unlStep = 0;
+    const unlSentinel = {
+      async chatCompletions() {
+        unlStep++;
+        if (unlStep <= 12) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"u${unlStep}","function":{"name":"list_apps","arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"finished step 13"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const unlStatus = await runChatTurn(
+      { ...deps, sentinel: unlSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 0,
+        signal: new AbortController().signal,
+        emit: () => {},
+      },
+    );
+    assert.equal(unlStatus, "completed");
+    assert.equal(unlStep, 13);
   } finally {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });

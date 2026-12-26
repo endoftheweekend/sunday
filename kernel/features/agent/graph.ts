@@ -922,7 +922,7 @@ export async function runChatTurn(
   let repeatErrors = 0;
   let intentNudges = 0;
 
-  for (let step = 1; step <= opts.stepLimit; step++) {
+  for (let step = 1; opts.stepLimit <= 0 || step <= opts.stepLimit; step++) {
     if (opts.signal.aborted) break;
     deps.db.prepare("UPDATE turns SET step_count = ? WHERE id = ?").run(step, opts.turnId);
 
@@ -951,7 +951,7 @@ export async function runChatTurn(
         throw new Error(`model_empty_response (finish_reason=${reason}): try raising Max tokens or switching models`);
       }
       persistAssistant();
-      if (intentNudges < 2 && step < opts.stepLimit && looksLikeUnfinishedIntent(safeText)) {
+      if (intentNudges < 2 && (opts.stepLimit <= 0 || step < opts.stepLimit) && looksLikeUnfinishedIntent(safeText)) {
         intentNudges++;
         promptMessages.push({ role: "assistant", content: safeText });
         promptMessages.push({
