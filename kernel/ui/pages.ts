@@ -227,7 +227,7 @@ export function renderChatPage(opts: {
 
         <!-- Sessions sidebar / mobile slide-over drawer -->
         <aside :class="drawerOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
-          class="fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] pt-14 transition-transform duration-200 ease-out lg:static lg:z-auto lg:pt-0">
+          class="fixed inset-y-0 left-0 z-40 flex w-full shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] pt-14 transition-transform duration-200 ease-out sm:w-72 lg:static lg:z-auto lg:pt-0">
           <div class="flex items-center justify-between gap-2 p-3">
             <form method="post" action="/api/sessions" class="m-0 flex-1">
               <button type="submit"
@@ -241,8 +241,22 @@ export function renderChatPage(opts: {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </div>
+          <div class="px-3 pb-2">
+            <div class="relative flex items-center">
+              <svg class="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="search" x-model="sessionQuery" placeholder="Search chats…" aria-label="Search chats"
+                class="h-9 w-full rounded-full border border-[var(--border)] bg-[var(--surface-2)] pl-8 pr-8 text-xs text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)]">
+              <button type="button" x-show="sessionQuery" x-cloak @click="sessionQuery = ''" aria-label="Clear search"
+                class="absolute right-2 inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+          </div>
           <div class="flex-1 space-y-1 overflow-y-auto px-2 pb-4">
-            <template x-for="s in sessions" :key="s.id">
+            <template x-if="sessionQuery.trim() && filteredSessions.length === 0">
+              <div class="px-3 py-4 text-center text-xs text-[var(--muted)]">No matching sessions</div>
+            </template>
+            <template x-for="s in filteredSessions" :key="s.id">
               <div :class="s.id === sessionId ? 'bg-[var(--accent-soft)] text-[var(--text)]' : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'"
                 class="group flex items-center gap-1 rounded-xl px-2 py-1.5 transition">
                 <template x-if="renamingId === s.id">
@@ -489,6 +503,7 @@ export function renderChatPage(opts: {
         return {
           sessionId: boot.sessionId || "",
           sessions: boot.sessions || [],
+          sessionQuery: "",
           drawerOpen: false,
           renamingId: "",
           renameDraft: "",
@@ -537,6 +552,11 @@ export function renderChatPage(opts: {
             if (this.liveStatus === "paused_at_cap" || this.liveStatus === "awaiting_approval") return "bg-[var(--warn)]";
             if (this.liveStatus === "error") return "bg-[var(--danger)]";
             return "bg-[var(--muted)]";
+          },
+          get filteredSessions() {
+            const q = this.sessionQuery.trim().toLowerCase();
+            if (!q) return this.sessions;
+            return this.sessions.filter((s) => String(s.title || "").toLowerCase().includes(q));
           },
           get filteredModels() {
             const q = this.modelQuery.trim().toLowerCase();
