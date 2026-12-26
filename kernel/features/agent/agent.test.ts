@@ -22,6 +22,7 @@ import {
 import {
   editSandboxFile,
   gitCheckoutBranch,
+  gitCherryPickSafe,
   gitCommitSafe,
   gitFetchViaSentinel,
   gitInitAppRepo,
@@ -278,6 +279,29 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     execFileSync("git", ["checkout", "feat/ui-tweak"], { cwd: root });
     const mergeRes = await gitMergeSafe(sbCfg, "staging", "feat/other");
     assert.match(mergeRes, /Merge made by|extra\.ts/);
+
+    execFileSync("git", ["checkout", "-b", "feat/cp-src"], { cwd: root });
+    fs.writeFileSync(path.join(root, "kernel/ui/picked.ts"), "export const PICKED = true;\n");
+    await gitCommitSafe(sbCfg, "staging", "add picked");
+    const pickedSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    fs.writeFileSync(path.join(root, "kernel/core/auth.ts"), "export const AUTH_OK = false;\n");
+    execFileSync("git", ["add", "kernel/core/auth.ts"], { cwd: root });
+    execFileSync("git", ["commit", "-m", "touch frozen core"], { cwd: root });
+    const frozenSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    execFileSync("git", ["checkout", "main"], { cwd: root });
+    await assert.rejects(() => gitCherryPickSafe(sbCfg, "staging", [pickedSha]), PolicyError);
+    execFileSync("git", ["checkout", "feat/ui-tweak"], { cwd: root });
+    await assert.rejects(() => gitCherryPickSafe(sbCfg, "templates", [pickedSha]), PolicyError);
+    await assert.rejects(() => gitCherryPickSafe(sbCfg, "staging", []), PolicyError);
+    await assert.rejects(() => gitCherryPickSafe(sbCfg, "staging", ["--abort"]), PolicyError);
+    await assert.rejects(() => gitCherryPickSafe(sbCfg, "staging", ["not-a-sha"]), PolicyError);
+    const beforeFrozen = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    await assert.rejects(() => gitCherryPickSafe(sbCfg, "staging", [frozenSha]), PolicyError);
+    const afterFrozen = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    assert.equal(afterFrozen, beforeFrozen);
+    const cpRes = await gitCherryPickSafe(sbCfg, "staging", [pickedSha]);
+    assert.match(cpRes, /add picked|picked\.ts/);
+    assert.equal(fs.existsSync(path.join(root, "kernel/ui/picked.ts")), true);
 
     await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "templates", "feat/ui-tweak"), PolicyError);
     await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", "main"), PolicyError);

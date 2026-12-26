@@ -17,6 +17,7 @@ import { loadRegistry, saveRegistry } from "../../core/registry/index.js";
 import {
   editSandboxFile,
   gitCheckoutBranch,
+  gitCherryPickSafe,
   gitCloneViaSentinel,
   gitCommitSafe,
   gitDiff,
@@ -578,6 +579,26 @@ const TOOL_SCHEMAS = [
   {
     type: "function",
     function: {
+      name: "git_cherry_pick",
+      description: "Cherry-pick one or more commit SHAs onto the current non-main branch (feat/* on staging). Auto-aborts on conflict and rolls back if policy-blocked or secret files are touched.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["staging", "app"] },
+          commits: {
+            type: "array",
+            items: { type: "string" },
+            description: "Commit SHAs (7-64 hex chars, max 20) to cherry-pick in order.",
+          },
+          app_name: { type: "string" },
+        },
+        required: ["scope", "commits"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "git_push",
       description: "Push a non-main branch (feat/* on staging) to origin through sentinel (no force push).",
       parameters: {
@@ -718,6 +739,10 @@ async function executeSafeTool(
       return await gitRmSafe(sb, scope, String(args.path ?? ""), appName);
     case "git_merge":
       return await gitMergeSafe(sb, scope, String(args.source_branch ?? ""), appName);
+    case "git_cherry_pick": {
+      const commits = Array.isArray(args.commits) ? args.commits.map((c) => String(c)) : [];
+      return await gitCherryPickSafe(sb, scope, commits, appName);
+    }
     case "git_push":
       return await gitPushBranchViaSentinel(sb, scope, String(args.branch ?? ""), appName);
     default:
@@ -853,6 +878,10 @@ function toolDisplayTarget(args: Record<string, unknown>): string {
   for (const key of ["path", "file", "branch", "source_branch", "dir", "repo", "app_name"]) {
     const v = args[key];
     if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  if (Array.isArray(args.commits) && args.commits.length > 0) {
+    const first = String(args.commits[0]).trim().slice(0, 12);
+    return args.commits.length > 1 ? `${first} (+${args.commits.length - 1})` : first;
   }
   return "";
 }
