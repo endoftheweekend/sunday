@@ -405,11 +405,12 @@ const TOOL_SCHEMAS = [
     type: "function",
     function: {
       name: "write_workspace_file",
-      description: "Write a file under workspace/apps/<app>/ or evolvable paths (kernel/ui/, kernel/features/) in staging.",
+      description: "Write a file under workspace/apps/<app_name>/ (app scope requires app_name) or evolvable paths (kernel/ui/, kernel/features/, docs/*.md, plans/*.md) in staging.",
       parameters: {
         type: "object",
         properties: {
           scope: { type: "string", enum: ["app", "staging"] },
+          app_name: { type: "string" },
           path: { type: "string" },
           content: { type: "string" },
         },
@@ -677,20 +678,25 @@ async function executeSafeTool(
       return JSON.stringify(result);
     }
     case "write_workspace_file": {
-      const writeScope = String(args.scope ?? "app");
+      const writeScope = String(args.scope ?? "app") as SandboxScope;
+      if (writeScope !== "app" && writeScope !== "staging") {
+        throw new PolicyError(`invalid_write_scope:${writeScope}`, 400);
+      }
       const rel = String(args.path ?? "");
       const content = String(args.content ?? "");
       if (writeScope === "staging") {
         assertMutableControlRepoPath(rel);
-        const safe = resolveSafePath(deps.stagingDir, rel);
-        fs.mkdirSync(path.dirname(safe), { recursive: true });
-        fs.writeFileSync(safe, content, "utf8");
-        return JSON.stringify({ ok: true, scope: writeScope, path: rel });
       }
-      const safe = resolveSafePath(deps.appsWorkspaceDir, rel);
+      const root = resolveScopeRoot(sb, writeScope, appName);
+      const safe = resolveSafePath(root, rel);
       fs.mkdirSync(path.dirname(safe), { recursive: true });
       fs.writeFileSync(safe, content, "utf8");
-      return JSON.stringify({ ok: true, scope: writeScope, path: rel });
+      return JSON.stringify({
+        ok: true,
+        scope: writeScope,
+        ...(writeScope === "app" && appName ? { app_name: appName } : {}),
+        path: rel,
+      });
     }
     case "git_init":
       return await gitInitAppRepo(sb, scope, appName, deps.githubOrg);

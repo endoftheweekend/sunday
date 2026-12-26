@@ -594,6 +594,45 @@ test("runChatTurn rejects empty finish_reason=length responses and deduplicates 
     );
     assert.equal(unlStatus, "completed");
     assert.equal(unlStep, 13);
+
+    let wrStep = 0;
+    const wrSentinel = {
+      async chatCompletions() {
+        wrStep++;
+        if (wrStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"w1","function":{"name":"write_workspace_file","arguments":"{\\"scope\\":\\"app\\",\\"path\\":\\"bad.ts\\",\\"content\\":\\"x\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (wrStep === 2) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"w2","function":{"name":"write_workspace_file","arguments":"{\\"scope\\":\\"app\\",\\"app_name\\":\\"todo\\",\\"path\\":\\"src/ok.ts\\",\\"content\\":\\"export const OK = true;\\\\n\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"wrote app file"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const wrEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const wrStatus = await runChatTurn(
+      { ...deps, sentinel: wrSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 4,
+        signal: new AbortController().signal,
+        emit: (type, payload) => wrEvents.push({ type, payload }),
+      },
+    );
+    assert.equal(wrStatus, "completed");
+    assert.equal(wrEvents.some((e) => e.type === "tool_result" && e.payload.name === "write_workspace_file" && e.payload.ok === false), true);
+    assert.equal(fs.existsSync(path.join(tmp, "bad.ts")), false);
+    assert.equal(fs.existsSync(path.join(tmp, "todo/src/ok.ts")), true);
   } finally {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });
