@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createKernelApp } from "./server.js";
+import { createKernelApp, deriveSessionTitle, groupMessagesWithTools } from "./server.js";
 import { computeTotpCode, generateTotpSecret } from "./core/auth/index.js";
 
 test("kernel HTTP auth gate, login, auth_request verify, pages, and logout revocation", async () => {
@@ -95,6 +95,31 @@ test("kernel HTTP auth gate, login, auth_request verify, pages, and logout revoc
 
     const chatRes = await fetch(`${base}/chat`, { headers: { cookie } });
     assert.equal(chatRes.status, 200);
+    const chatHtml = await chatRes.text();
+    assert.match(chatHtml, /data:image\/svg\+xml/);
+    assert.match(chatHtml, /@tailwindcss\/browser@4/);
+
+    const newSessRes = await fetch(`${base}/api/sessions`, {
+      method: "POST",
+      headers: { cookie, accept: "application/json" },
+    });
+    assert.equal(newSessRes.status, 201);
+    const { id: sessId } = (await newSessRes.json()) as { id: string };
+
+    const renameRes = await fetch(`${base}/api/sessions/${sessId}`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ title: "Metrics Polish" }),
+    });
+    assert.equal(renameRes.status, 200);
+    assert.equal(((await renameRes.json()) as { title: string }).title, "Metrics Polish");
+
+    const badRename = await fetch(`${base}/api/sessions/${sessId}`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ title: "   " }),
+    });
+    assert.equal(badRename.status, 400);
 
     const logoutRes = await fetch(`${base}/logout`, { method: "POST", headers: { cookie }, redirect: "manual" });
     assert.equal(logoutRes.status, 303);
@@ -105,4 +130,26 @@ test("kernel HTTP auth gate, login, auth_request verify, pages, and logout revoc
     await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("deriveSessionTitle and groupMessagesWithTools handle markdown and tool runs", () => {
+  assert.equal(deriveSessionTitle("  # Check   metrics   latency\nmore"), "Check metrics latency more");
+  assert.equal(deriveSessionTitle("   "), "New Session");
+  assert.equal(
+    deriveSessionTitle("Please inspect the entire codebase and suggest a clean mobile layout fix").endsWith("…"),
+    true,
+  );
+
+  const grouped = groupMessagesWithTools([
+    { seq: 1, role: "user", content: "hi" },
+    { seq: 2, role: "tool", tool_name: "read_file", content: 'Tool result (read_file):\n{"path":"kernel/ui/pages.ts"}' },
+    { seq: 3, role: "tool", tool_name: "git_commit", content: "Tool error (git_commit): path_not_evolvable:plans/" },
+    { seq: 4, role: "assistant", content: "Done." },
+  ]);
+  assert.equal(grouped.messages.length, 2);
+  assert.equal(grouped.messages[1]?.tools?.length, 2);
+  assert.equal(grouped.messages[1]?.tools?.[0]?.ok, true);
+  assert.equal(grouped.messages[1]?.tools?.[0]?.label, "✓ read_file kernel/ui/pages.ts");
+  assert.equal(grouped.messages[1]?.tools?.[1]?.ok, false);
+  assert.equal(grouped.trailingTools.length, 0);
 });

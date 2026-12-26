@@ -112,6 +112,94 @@ function sendHtml(res: http.ServerResponse, status: number, html: string, header
   res.end(html);
 }
 
+export interface ToolCallItem {
+  label: string;
+  ok: boolean | null;
+  detail?: string;
+}
+
+export function deriveSessionTitle(raw: string): string {
+  const cleaned = raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^[#>*\-\s]+/, "")
+    .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "New Session";
+  if (cleaned.length <= 48) return cleaned;
+  const cut = cleaned.slice(0, 48);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 16 ? cut.slice(0, lastSpace) : cut).trim() + "…";
+}
+
+function parseToolRow(toolName: string | null, content: string): ToolCallItem {
+  const name = toolName || "tool";
+  const isError = content.startsWith("Tool error (");
+  let target = "";
+  let detail = "";
+  const firstNl = content.indexOf("\n");
+  const body = firstNl >= 0 ? content.slice(firstNl + 1).trim() : "";
+  if (body.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+      for (const k of ["path", "file", "branch", "source_branch", "dir", "repo"]) {
+        if (typeof parsed[k] === "string" && parsed[k]) {
+          target = parsed[k] as string;
+          break;
+        }
+      }
+    } catch {}
+  }
+  if (isError) {
+    const colonIdx = content.indexOf("): ");
+    detail = colonIdx >= 0 ? content.slice(colonIdx + 3).trim().slice(0, 180) : content.slice(0, 180);
+  } else if (!target && body) {
+    detail = body.slice(0, 140);
+  }
+  const label = `${isError ? "✗ " : "✓ "}${name}${target ? ` ${target}` : ""}`;
+  return { label, ok: !isError, ...(detail ? { detail } : {}) };
+}
+
+export function groupMessagesWithTools(
+  rows: Array<{ seq: number; role: string; content: string; tool_name?: string | null }>,
+): { messages: Array<ChatMessageRow & { tools?: ToolCallItem[] }>; trailingTools: ToolCallItem[] } {
+  const messages: Array<ChatMessageRow & { tools?: ToolCallItem[] }> = [];
+  let pendingTools: ToolCallItem[] = [];
+  for (const r of rows) {
+    if (r.role === "tool") {
+      pendingTools.push(parseToolRow(r.tool_name ?? null, r.content));
+      continue;
+    }
+    if (r.role === "assistant" && pendingTools.length > 0) {
+      messages.push({ seq: r.seq, role: r.role, content: r.content, tools: pendingTools });
+      pendingTools = [];
+    } else if (r.role === "user" && pendingTools.length > 0) {
+      messages.push({ seq: r.seq - 0.5, role: "assistant", content: "", tools: pendingTools });
+      pendingTools = [];
+      messages.push({ seq: r.seq, role: r.role, content: r.content });
+    } else {
+      messages.push({ seq: r.seq, role: r.role, content: r.content });
+    }
+  }
+  return { messages, trailingTools: pendingTools };
+}
+
+function backfillUntitledSessions(db: KernelDB): void {
+  const untitled = db
+    .prepare("SELECT id FROM sessions WHERE title = 'New Session'")
+    .all() as Array<{ id: string }>;
+  const findFirst = db.prepare(
+    "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY seq ASC LIMIT 1",
+  );
+  const upd = db.prepare("UPDATE sessions SET title = ? WHERE id = ?");
+  for (const s of untitled) {
+    const first = findFirst.get(s.id) as { content: string } | undefined;
+    if (!first) continue;
+    const next = deriveSessionTitle(first.content);
+    if (next !== "New Session") upd.run(next, s.id);
+  }
+}
+
 function ensureDefaultSession(db: KernelDB, requestedId?: string | null): ChatSessionSummary {
   if (requestedId) {
     const row = db
@@ -281,13 +369,15 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
       }
 
       if (method === "GET" && pathname === "/chat") {
+        backfillUntitledSessions(db);
         const activeSession = ensureDefaultSession(db, parsed.searchParams.get("session"));
         const sessions = db
           .prepare("SELECT id, title, model, archived FROM sessions WHERE archived = 0 ORDER BY updated_at DESC")
           .all() as unknown as ChatSessionSummary[];
-        const messages = db
-          .prepare("SELECT seq, role, content FROM messages WHERE session_id = ? AND role != 'tool' ORDER BY seq ASC")
-          .all(activeSession.id) as unknown as ChatMessageRow[];
+        const rawRows = db
+          .prepare("SELECT seq, role, content, tool_name FROM messages WHERE session_id = ? ORDER BY seq ASC")
+          .all(activeSession.id) as Array<{ seq: number; role: string; content: string; tool_name: string | null }>;
+        const { messages, trailingTools } = groupMessagesWithTools(rawRows);
         const approvals = db
           .prepare("SELECT id, action_type, target, summary, diff_text, diff_sha256 FROM approvals WHERE session_id = ? AND status = 'pending' ORDER BY created_at ASC")
           .all(activeSession.id) as unknown as PendingApprovalRow[];
@@ -303,7 +393,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         let statusText = "";
         let errorBanner = "";
         let pausedAtCap = false;
-        const toolEvents: Array<{ label: string; ok: boolean | null }> = [];
+        const toolEvents: ToolCallItem[] = [];
         if (isStreaming) {
           lastSeq = startSeq > 0 ? startSeq - 1 : 0;
         } else {
@@ -327,30 +417,8 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
               statusText = lastTurn.status;
             }
           }
-          if (startSeq > 0) {
-            const evRows = db
-              .prepare("SELECT event_type, payload_json FROM turn_events WHERE session_id = ? AND seq >= ? AND event_type IN ('tool_call','tool_result','circuit_breaker') ORDER BY seq ASC")
-              .all(activeSession.id, startSeq) as Array<{ event_type: string; payload_json: string }>;
-            for (const ev of evRows) {
-              try {
-                const p = JSON.parse(ev.payload_json) as Record<string, unknown>;
-                const args = (p.args && typeof p.args === "object" ? p.args : {}) as Record<string, unknown>;
-                const tgt = String(p.target || args.path || args.file || args.branch || args.source_branch || args.dir || "");
-                if (ev.event_type === "tool_call") {
-                  toolEvents.push({ label: `→ ${String(p.name || "")}${tgt ? ` ${tgt}` : ""}`, ok: null });
-                } else if (ev.event_type === "tool_result") {
-                  toolEvents.push({
-                    label: `${p.ok ? "✓ " : "✗ "}${String(p.name || "")}${tgt ? ` ${tgt}` : ""}${p.error ? `: ${String(p.error)}` : ""}`,
-                    ok: Boolean(p.ok),
-                  });
-                } else if (ev.event_type === "circuit_breaker") {
-                  toolEvents.push({
-                    label: `⚠ circuit breaker on ${String(p.tool || "")}${tgt ? ` ${tgt}` : ""}: ${String(p.error || "")}`,
-                    ok: false,
-                  });
-                }
-              } catch {}
-            }
+          if (trailingTools.length > 0) {
+            toolEvents.push(...trailingTools);
           }
         }
         const rawDefaultMax = Number(process.env.CHAT_MAX_TOKENS ?? "8192");
@@ -412,6 +480,19 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         res.writeHead(303, { Location: `/chat?session=${encodeURIComponent(id)}` });
         res.end();
         return;
+      }
+
+      const sessionRenameMatch = /^\/api\/sessions\/([^/]+)$/.exec(pathname);
+      if (method === "PATCH" && sessionRenameMatch) {
+        const sessionId = decodeURIComponent(sessionRenameMatch[1]!);
+        const body = JSON.parse((await readBody(req, 16 * 1024)).toString("utf8")) as { title?: string };
+        const cleanTitle = String(body.title ?? "").trim().slice(0, 80);
+        if (!cleanTitle) return sendJson(res, 400, { error: "empty_title" });
+        const upd = db
+          .prepare("UPDATE sessions SET title = ?, updated_at = datetime('now') WHERE id = ?")
+          .run(cleanTitle, sessionId);
+        if (Number(upd.changes) === 0) return sendJson(res, 404, { error: "session_not_found" });
+        return sendJson(res, 200, { ok: true, id: sessionId, title: cleanTitle });
       }
 
       const sessionMatch = /^\/api\/sessions\/([^/]+)\/(messages|stream|stop|continue|fork|archive|attachments)$/.exec(pathname);
@@ -478,6 +559,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
               : undefined;
           db.prepare("UPDATE sessions SET model = ?, updated_at = datetime('now') WHERE id = ?").run(model, sessionId);
 
+          let updatedTitle: string | undefined;
           if (action === "messages") {
             const content = String(body.content ?? "").trim();
             if (!content) return sendJson(res, 400, { error: "empty_message" });
@@ -488,13 +570,21 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
               seq,
               content,
             );
+            const cur = db.prepare("SELECT title FROM sessions WHERE id = ?").get(sessionId) as { title: string } | undefined;
+            if (cur && cur.title === "New Session") {
+              const derived = deriveSessionTitle(content);
+              if (derived !== "New Session") {
+                db.prepare("UPDATE sessions SET title = ? WHERE id = ?").run(derived, sessionId);
+                updatedTitle = derived;
+              }
+            }
           }
           const stepLimit = action === "continue" ? Number(body.extra_steps ?? 5) : 10;
           try {
             const turnId = turns.startTurn(sessionId, model, stepLimit, async ({ turnId: tid, signal, emit }) => {
               return runChatTurn(agentDeps, { sessionId, turnId: tid, model, stepLimit, maxTokens, signal, emit });
             });
-            return sendJson(res, 202, { ok: true, turn_id: turnId });
+            return sendJson(res, 202, { ok: true, turn_id: turnId, ...(updatedTitle ? { title: updatedTitle } : {}) });
           } catch (err) {
             return sendJson(res, 409, { error: err instanceof Error ? err.message : String(err) });
           }
