@@ -82,7 +82,7 @@
 Sub-apps own their UI independently, but should feel cohesive with `sunday` by following these lightweight conventions:
 - **CSS & Zero Build:** Prefer Tailwind v4 Browser CDN (`@tailwindcss/browser@4`) or minimal semantic tokens; avoid bloated hand-rolled utility sheets.
 - **Theme Support:** Support both dark (`#0e0f12` bg, `#161820` surface, `#262936` border, `#eef0f6` text, `#9aa3b5` muted) and light (`#f7f8fc` bg, `#ffffff` surface, `#e2e6f0` border, `#111827` text, `#5b6478` muted) via `[data-theme="light"]` and `prefers-color-scheme`.
-- **Brand & Accent:** Primary accent `#4f8cff` (dark) / `#2563eb` (light); subtle blue→violet→cyan gradient reserved for brand mark, hero accents, or active thinking states.
+- **Brand & Accent:** Primary accent `#f97316` (dark) / `#ea580c` (light); sunrise amber→orange→violet gradient (`#fbbf24 → #f97316 → #a855f7`) reserved for the Horizon Sun brand mark, hero accents, or active thinking states.
 - **Mobile-First:** `min-h-[100dvh]`, `px-4 sm:px-6`, responsive grids (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`), `>= 40px` touch targets, `overflow-x-auto` tables and code blocks, zero horizontal scroll at `375px`.
 - **Controls & Hierarchy:** Uniform control heights (`h-9` toolbar, `h-10` primary form inputs/buttons), consistent `rounded-lg`/`rounded-xl` radii, crisp focus rings, and `prefers-reduced-motion: reduce` respected on all animations.
 - **Subpath Rule:** Always prefix links, assets, `fetch()`, and redirects with `url()` / `URL()` (`BASE_PATH`).
