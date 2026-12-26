@@ -7,25 +7,73 @@ export function esc(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse"><stop stop-color="#4f8cff"/><stop offset=".52" stop-color="#9b72ff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="#0e0f12"/><path d="M16 4.5c1.1 6.1 5.4 10.4 11.5 11.5-6.1 1.1-10.4 5.4-11.5 11.5-1.1-6.1-5.4-10.4-11.5-11.5C10.6 14.9 14.9 10.6 16 4.5Z" fill="url(#g)"/></svg>`;
+
+const FAVICON_DATA_URI = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
+
+export function brandSpark(size = 24, gradId = "sunday-spark"): string {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0">
+  <defs>
+    <linearGradient id="${gradId}" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4f8cff"/>
+      <stop offset="0.52" stop-color="#9b72ff"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+  <path d="M16 2.5C17.4 10.1 21.9 14.6 29.5 16C21.9 17.4 17.4 21.9 16 29.5C14.6 21.9 10.1 17.4 2.5 16C10.1 14.6 14.6 10.1 16 2.5Z" fill="url(#${gradId})"/>
+</svg>`;
+}
+
 const THEME_ICON_SUN = `<svg class="theme-icon theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`;
 
 const THEME_ICON_MOON = `<svg class="theme-icon theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
 
 export function themeToggle(): string {
-  return `<div class="theme-toggle"><button type="button" data-theme-toggle aria-pressed="true" aria-label="Switch to light theme">${THEME_ICON_SUN}${THEME_ICON_MOON}</button></div>`;
+  return `<button type="button" data-theme-toggle aria-pressed="true" aria-label="Switch to light theme" class="theme-toggle inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] transition hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">${THEME_ICON_SUN}${THEME_ICON_MOON}</button>`;
 }
 
-export function layout(title: string, body: string, opts: { headExtra?: string } = {}): string {
+export function topbar(opts: {
+  username: string;
+  section?: string;
+  leadingHtml?: string;
+  extraNavHtml?: string;
+}): string {
+  const sectionHtml = opts.section
+    ? `<span class="hidden text-sm text-[var(--muted)] sm:inline">/</span><span class="hidden text-sm font-medium text-[var(--muted)] sm:inline">${esc(opts.section)}</span>`
+    : "";
+  return `<header class="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-translucent)] px-3 backdrop-blur-md sm:px-5">
+    <div class="flex min-w-0 items-center gap-2">
+      ${opts.leadingHtml ?? ""}
+      <a href="/" class="inline-flex shrink-0 items-center gap-2 rounded-lg px-1 py-1 text-[var(--text)] no-underline transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+        ${brandSpark(22, "tb-spark")}
+        <span class="text-[15px] font-semibold tracking-tight">sunday</span>
+      </a>
+      ${sectionHtml}
+    </div>
+    <nav class="flex shrink-0 items-center gap-2">
+      ${opts.extraNavHtml ?? ""}
+      <span class="hidden h-9 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--muted)] md:inline-flex">${esc(opts.username)}</span>
+      ${themeToggle()}
+      <form method="post" action="/logout" class="m-0">
+        <button class="inline-flex h-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] transition hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]" type="submit">Logout</button>
+      </form>
+    </nav>
+  </header>`;
+}
+
+export function layout(
+  title: string,
+  body: string,
+  opts: { headExtra?: string; bodyClass?: string } = {},
+): string {
+  const bodyCls = opts.bodyClass ?? "min-h-[100dvh] bg-[var(--bg)] text-[var(--text)] antialiased";
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>${esc(title)} · sunday</title>
-  <link rel="stylesheet" href="/static/app.css">
-  ${opts.headExtra ?? ""}
-  <script defer src="https://unpkg.com/htmx.org@2.0.4"></script>
-  <script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <link rel="icon" type="image/svg+xml" href="${FAVICON_DATA_URI}">
   <script>
     (function(){
       var key="theme", root=document.documentElement;
@@ -61,8 +109,13 @@ export function layout(title: string, body: string, opts: { headExtra?: string }
       }
     })();
   </script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <link rel="stylesheet" href="/static/app.css">
+  ${opts.headExtra ?? ""}
+  <script defer src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
 </head>
-<body>
+<body class="${bodyCls}">
 ${body}
 </body>
 </html>`;
