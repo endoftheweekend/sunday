@@ -430,7 +430,7 @@ func (s *Sentinel) handleCreateAppRepo(w http.ResponseWriter, r *http.Request) {
 		"description":    req.Description,
 		"private":        private,
 		"hash_algorithm": "sha256",
-		"auto_init":      true,
+		"auto_init":      false,
 	})
 	upURL := s.cfg.GitHubAPIBaseURL + "/orgs/" + url.PathEscape(s.cfg.GitHubOrg) + "/repos"
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upURL, bytes.NewReader(payload))

@@ -45,10 +45,16 @@ Verify the `Dockerfile` builds cleanly for `linux/arm64`:
 docker build --platform linux/arm64 -t sunday-app-<name>:dev /srv/sunday/workspace/apps/<name>
 ```
 
-## 4. Create the GitHub Repo & Push (via `sentinel`)
-Repos live in the configured GitHub Organization (`github_org` in `sentinel/routes.yaml`) and are **public by default** unless marked `private: true`. `sentinel` uses the `github_pat` stored in `/run/secrets/github_pat` (or `/run/secrets-rw/github_pat` after rotation via `/admin/secrets`).
+## 4. Initialize Git, Create the GitHub Repo & Push (via `sentinel`)
+Repos live in the configured GitHub Organization (`github_org` in `sentinel/routes.yaml`), are created with `hash_algorithm: "sha256"` and `auto_init: false` (empty repo, no stray GitHub commit), and are **public by default** unless marked `private: true`. `sentinel` uses the `github_pat` stored in `/run/secrets/github_pat` (or `/run/secrets-rw/github_pat` after rotation via `/admin/secrets`).
 
-- **From `/chat` (preferred):** Ask **sunday** to propose `create_and_deploy_app`. Approving the SHA-256 diff-hash card calls `POST /v1/github/create-app-repo` on `sentinel`, pushes the `feat/<slug>` branch via `/v1/github/git/`, opens a PR, deploys, and updates `apps/registry.json`.
+### Required Branch Order (avoid unrelated-history PR errors)
+1. **Initialize the local repo first** with `git_init` (`scope: "app"`, `app_name: "<name>"`). This initializes a `sha256` repo and wires `origin` to the configured org.
+2. **Create the GitHub repo** via `create_and_deploy_app` (or `POST /v1/github/create-app-repo`).
+3. **Commit and push `main` first** (Sentinel allows pushing `refs/heads/main` on `sunday-app-*` sub-app repos; it only blocks `main` pushes on the control repo `sunday`).
+4. **Branch off `feat/<slug>` from `main`** for subsequent changes and open PRs against `main` so branches always share common history with `main`.
+
+- **From `/chat` (preferred):** Ask **sunday** to propose `create_and_deploy_app`. Approving the SHA-256 diff-hash card calls `POST /v1/github/create-app-repo` on `sentinel`, deploys, and updates `apps/registry.json`.
 - **Direct API (operator/testing):**
   ```text
   POST http://sentinel:8081/v1/github/create-app-repo
@@ -56,7 +62,7 @@ Repos live in the configured GitHub Organization (`github_org` in `sentinel/rout
   Body:   {"name":"sunday-app-<name>","private":false}
   ```
 
-Always work on a feature branch (`feat/<slug>`) and keep commits free of secrets (Sentinel runs a pre-push secret scan).
+Keep commits free of secrets (Sentinel runs a pre-push secret scan).
 
 ## 5. Deploy via `deployer`
 `deployer` builds the image from `/srv/sunday/workspace/apps/<name>`, enforces the hardcoded sandbox (`CapDrop: ALL`, `no-new-privileges`, non-root UID, memory/CPU/PID limits, single `/storage` mount, `sunday-apps-net`, `BASE_PATH=/apps/<name>`), polls `/healthz`, rolls back on failure, and prunes images to max 2:

@@ -175,7 +175,7 @@ func TestSentinelAuthAndPolicies(t *testing.T) {
 	req.Header.Set("X-Sentinel-Token", caller)
 	resp, _ = http.DefaultClient.Do(req)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated || createdRepo["private"] != false || createdRepo["hash_algorithm"] != "sha256" || createdRepo["auto_init"] != true {
+	if resp.StatusCode != http.StatusCreated || createdRepo["private"] != false || createdRepo["hash_algorithm"] != "sha256" || createdRepo["auto_init"] != false {
 		t.Fatalf("create repo status=%d private=%v hash=%v auto_init=%v", resp.StatusCode, createdRepo["private"], createdRepo["hash_algorithm"], createdRepo["auto_init"])
 	}
 
