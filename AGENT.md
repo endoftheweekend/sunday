@@ -7,6 +7,10 @@ You are the engineering agent for **sunday** (OCI Ampere `linux/arm64`). Priorit
 - Create small, **atomic commits** (one logical unit per commit) with clear conventional messages.
 - Keep **code comments minimal**—only comment non-obvious *why*, never restate what the code already expresses.
 
+## Testing & Security Verification
+- **Local dev security testing (dev PC, not inside the running `sunday` app):** When building or modifying `sunday` locally on the developer's machine, always run thorough security-focused testing covering auth/authz, network isolation, rate limits and lockout, secret scrubbing, CSRF/Origin checks, path traversal and symlink-escape guards, and Frozen Core write/deploy blocks.
+- **Deep sub-app unit tests:** All `sunday-app-*` sub-apps must have deep unit test coverage (not just smoke tests), covering core behavior, `BASE_PATH` routing, `/storage` persistence, error paths, and input/security boundaries.
+
 ## Doc Triage Rule
 Always start by reading **only the first 2 lines** (`# Title` and `Purpose: ...`) of files in `docs/` to decide which docs are worth reading. Load a full doc only when its purpose matches the active task.
 - Create implementation plans under `plans/`. Once implemented and approved, delete the plan file and replace it with a proper doc in `docs/` (with `# Title` and `Purpose: ...` on lines 1–2).
