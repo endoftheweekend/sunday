@@ -131,7 +131,7 @@ services:
     volumes:
       - /srv/sunday/data/db:/data/db
       - /srv/sunday/data/uploads:/data/uploads
-      - /srv/sunday/apps/registry.json:/srv/sunday/apps/registry.json
+      - /srv/sunday/apps:/srv/sunday/apps
       - /srv/sunday/repo/docs:/srv/sunday/repo/docs:ro
       - /srv/sunday/workspace/templates:/workspace/templates:ro
       - /srv/sunday/workspace/apps:/workspace/apps

@@ -39,6 +39,7 @@ sync_repo() {
   if [ ! -f "$SUNDAY_ROOT/apps/registry.json" ]; then
     echo '{"apps":{}}' > "$SUNDAY_ROOT/apps/registry.json"
   fi
+  chown -R 10001:10001 "$SUNDAY_ROOT/apps"
   mkdir -p \
     "$SUNDAY_ROOT/data/db" \
     "$SUNDAY_ROOT/data/uploads" \
