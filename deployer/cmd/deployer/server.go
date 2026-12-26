@@ -258,9 +258,13 @@ func (d *Deployer) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := os.MkdirAll(filepath.Join(d.cfg.DataRoot, app), 0o770); err != nil {
+	storageDir := filepath.Join(d.cfg.DataRoot, app)
+	if err := os.MkdirAll(storageDir, 0o770); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "storage_dir_failed"})
 		return
+	}
+	if os.Geteuid() == 0 {
+		_ = os.Chown(storageDir, 10001, 10001)
 	}
 
 	_ = d.docker.StopContainer(ctx, containerName, 15)
