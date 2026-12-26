@@ -16,7 +16,7 @@ Purpose: Documents the mobile-first Tailwind v4 kernel UI architecture, Horizon 
 - **Per-message tool dropdowns:** `groupMessagesWithTools()` folds `role = 'tool'` rows from `messages` onto each reply (zero DB migration); live turns accumulate `toolEvents` and attach them on `assistant_done` inside a smooth native `<details class="tool-disclosure">` accordion (`interpolate-size` with graceful fallback).
 - **Pre-response aurora state:** Pulsating sunrise gradient halo around the floating composer pill and shimmering inline spark bars appear from submit / `turn_started` until the first `assistant_delta`.
 - **Live bottom status pill:** Reactive dot + label next to the attach icon (`Idle`, `Sending…`, `Thinking…`, `Running <tool> <target>…`, `Streaming…`, `Awaiting approval`, `Paused (step cap)`, `Stopped`, `Error`). Upload feedback uses a separate transient chip so it never hides agent state.
-- **Auto-titled sessions & rename:** `deriveSessionTitle()` derives concise titles from the first user prompt (zero extra LLM calls) and backfills existing `"New Session"` rows on `GET /chat`. `PATCH /api/sessions/:id` powers inline rename in the sidebar.
+- **Auto-titled sessions, search & rename:** `deriveSessionTitle()` derives concise titles from the first user prompt (zero extra LLM calls) and backfills existing `"New Session"` rows on `GET /chat`. The sidebar provides real-time client-side title search (`sessionQuery` / `filteredSessions`) with clear button and empty state, and `PATCH /api/sessions/:id` powers inline rename.
 - **Floating composer:** Rounded-3xl card with `field-sizing: content` auto-growing textarea, aligned attach button, live status pill, and circular Send/Stop button.
 
 ## Mobile-First Checklist (Every Screen)
