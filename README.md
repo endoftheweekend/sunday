@@ -39,7 +39,8 @@ Agents must inspect only the **first two lines** (`# Title` and `Purpose: ...`) 
 - `docs/security-sentinel.md` — Authentication (Argon2id + TOTP + 1-day JWT), `sentinel` egress rules, and secret hygiene.
 - `docs/sentinel-secrets-ui.md` — Direct `nginx → sentinel` write-only `/admin/secrets` UI, rate limits/lockout, atomic rotation, and changelog sync.
 - `docs/deployer-and-routing.md` — Go `deployer` API contract, container hardening, and zero-reload Nginx strip-prefix routing.
-- `docs/polyrepo-and-subapps.md` — GitHub Org/App PR flow, `apps/registry.json`, `BASE_PATH` contract, and opt-in sub-app LLM proxy.
+- `docs/polyrepo-and-subapps.md` — GitHub Org/PAT PR flow, `apps/registry.json`, `BASE_PATH` contract, and opt-in sub-app LLM proxy.
+- `docs/creating-a-subapp.md` — Step-by-step guide to scaffold, test, publish, deploy, and register a `sunday-app-<name>` sub-app.
 - `docs/chat-agent-sessions.md` — LangGraph.js bounded loop, HTMX/Alpine SSE streaming, SQLite WAL/FTS5 memory, and diff-hash approvals.
 - `docs/metrics-dashboard.md` — Built-in `/metrics` dashboard, SQLite time-series tables, range-filtered JSON APIs, and Chart.js UI controls.
 - `docs/ops-and-upgrades.md` — `sunday-ctl` stop-and-recreate kernel upgrades, scheduled hot SQLite snapshots, and disk retention caps.

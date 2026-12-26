@@ -2,7 +2,8 @@
 Purpose: Defines the GitHub Org PR workflow, apps/registry.json schema, BASE_PATH strip-prefix contract, and opt-in OpenRouter brokering for sub-apps.
 
 ## GitHub Organization & PR Workflow
-- **GitHub identity:** Dedicated GitHub Organization (e.g., `<owner>-sunday-apps`) managed via a **GitHub App** whose private key lives exclusively in `sentinel`.
+- **GitHub identity:** Dedicated GitHub Organization (e.g., `<owner>-sunday-apps`) managed via a **GitHub PAT** (`github_pat`) held exclusively in `sentinel`.
+- **Step-by-step guide:** See `docs/creating-a-subapp.md` for scaffolding, testing, publishing, deploying, and registering a new sub-app.
 - **Visibility:** New `sunday-app-<name>` repos are created **public by default** unless the user explicitly marks an app private in `/chat`.
 - **PR-first policy:** All sub-app and `kernel` changes happen on `feat/<slug>` branches. After SHA-256 diff-hash approval in `/chat`, `sentinel` pushes the branch and opens a Pull Request (and for newly scaffolded sub-apps, creates the repo first).
 - **No Git submodules:** Each sub-app is a plain Git checkout under `/srv/sunday/workspace/apps/<name>`, tracked by pinned `commit_sha` in `apps/registry.json`.
