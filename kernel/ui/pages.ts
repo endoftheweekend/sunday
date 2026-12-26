@@ -227,7 +227,7 @@ export function renderChatPage(opts: {
 
         <!-- Sessions sidebar / mobile slide-over drawer -->
         <aside :class="drawerOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
-          class="fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] pt-14 transition-transform duration-200 ease-out lg:static lg:z-auto lg:pt-0">
+          class="fixed inset-y-0 left-0 z-40 flex w-full shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] pt-14 transition-transform duration-200 ease-out sm:w-72 lg:static lg:z-auto lg:pt-0">
           <div class="flex items-center justify-between gap-2 p-3">
             <form method="post" action="/api/sessions" class="m-0 flex-1">
               <button type="submit"
