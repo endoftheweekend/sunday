@@ -24,6 +24,7 @@ import {
   gitLog,
   gitMergeSafe,
   gitPushBranchViaSentinel,
+  gitRmSafe,
   gitStatus,
   listSandboxFiles,
   readSandboxFile,
@@ -528,6 +529,22 @@ const TOOL_SCHEMAS = [
   {
     type: "function",
     function: {
+      name: "git_rm",
+      description: "Remove a tracked file with git rm (blocks Frozen Core, secret files, and non-evolvable paths on staging).",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["staging", "app"] },
+          path: { type: "string" },
+          app_name: { type: "string" },
+        },
+        required: ["scope", "path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "git_merge",
       description: "Merge a source branch into the current non-main branch (--no-ff, auto-aborts on conflict).",
       parameters: {
@@ -673,6 +690,8 @@ async function executeSafeTool(
       return await gitFetchViaSentinel(sb, scope, appName);
     case "git_commit":
       return await gitCommitSafe(sb, scope, String(args.message ?? ""), appName);
+    case "git_rm":
+      return await gitRmSafe(sb, scope, String(args.path ?? ""), appName);
     case "git_merge":
       return await gitMergeSafe(sb, scope, String(args.source_branch ?? ""), appName);
     case "git_push":

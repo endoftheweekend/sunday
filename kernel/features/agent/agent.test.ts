@@ -27,6 +27,7 @@ import {
   gitLog,
   gitMergeSafe,
   gitPushBranchViaSentinel,
+  gitRmSafe,
   listSandboxFiles,
   readSandboxFile,
   searchSandboxCode,
@@ -274,6 +275,16 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", "+feat/ui-tweak"), PolicyError);
     await assert.rejects(() => gitPushBranchViaSentinel(sbCfg, "staging", ":feat/ui-tweak"), PolicyError);
 
+    await assert.rejects(() => gitRmSafe(sbCfg, "templates", "plans/demo.md"), PolicyError);
+    await assert.rejects(() => gitRmSafe(sbCfg, "staging", "kernel/core/auth.ts"), PolicyError);
+    await assert.rejects(() => gitRmSafe(sbCfg, "staging", ".env"), PolicyError);
+    await assert.rejects(() => gitRmSafe(sbCfg, "staging", "../x"), PolicyError);
+    await assert.rejects(() => gitRmSafe(sbCfg, "staging", "-rf"), PolicyError);
+    const rmRes = await gitRmSafe(sbCfg, "staging", "plans/demo.md");
+    assert.match(rmRes, /rm 'plans\/demo\.md'/);
+    const rmCommitRes = await gitCommitSafe(sbCfg, "staging", "remove demo plan");
+    assert.match(rmCommitRes, /remove demo plan/);
+
     const db = openDatabase(":memory:");
     db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Cont')").run();
     db.prepare("INSERT INTO messages (id, session_id, seq, role, content, tool_name) VALUES ('t1', 's1', 1, 'tool', 'Tool result (list_files): ok', 'list_files')").run();
@@ -502,6 +513,47 @@ test("runChatTurn rejects empty finish_reason=length responses and deduplicates 
       .prepare("SELECT content FROM messages WHERE session_id = 's1' AND role = 'assistant' ORDER BY seq DESC LIMIT 1")
       .get() as { content: string } | undefined;
     assert.equal(savedRow?.content, "Working through files now...");
+
+    execFileSync("git", ["init", "-b", "feat/rm-test"], { cwd: tmp });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: tmp });
+    execFileSync("git", ["config", "user.email", "t@localhost"], { cwd: tmp });
+    fs.mkdirSync(path.join(tmp, "plans"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "plans/obsolete.md"), "# Old\n");
+    execFileSync("git", ["add", "plans/obsolete.md"], { cwd: tmp });
+    execFileSync("git", ["commit", "-m", "add obsolete"], { cwd: tmp });
+
+    let rmStep = 0;
+    const rmSentinel = {
+      async chatCompletions() {
+        rmStep++;
+        if (rmStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"r1","function":{"name":"git_rm","arguments":"{\\"scope\\":\\"staging\\",\\"path\\":\\"plans/obsolete.md\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"removed"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const rmEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const rmStatus = await runChatTurn(
+      { ...deps, sentinel: rmSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 3,
+        signal: new AbortController().signal,
+        emit: (type, payload) => rmEvents.push({ type, payload }),
+      },
+    );
+    assert.equal(rmStatus, "completed");
+    assert.equal(rmEvents.some((e) => e.type === "tool_call" && e.payload.name === "git_rm" && e.payload.target === "plans/obsolete.md"), true);
+    assert.equal(rmEvents.some((e) => e.type === "tool_result" && e.payload.name === "git_rm" && e.payload.ok === true && e.payload.target === "plans/obsolete.md"), true);
+    assert.equal(fs.existsSync(path.join(tmp, "plans/obsolete.md")), false);
   } finally {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });

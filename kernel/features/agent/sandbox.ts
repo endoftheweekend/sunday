@@ -344,28 +344,59 @@ export async function gitCommitSafe(
   const dir = resolveScopeRoot(cfg, scope, appName);
   // Keep raw leading status space and expand untracked dirs (-uall) so policy checks actual filenames.
   const statusOut = await runGit(dir, ["status", "--porcelain", "-uall"], cfg, false, false);
-  const changedFiles = statusOut
+  const entries = statusOut
     .split(/\r?\n/)
     .filter((line) => line.length >= 4)
-    .map((line) => line.slice(3).trim())
-    .filter(Boolean)
-    .map((f) => (f.includes(" -> ") ? f.split(" -> ").pop()! : f));
+    .map((line) => {
+      const code = line.slice(0, 2);
+      const rawFile = line.slice(3).trim();
+      const file = rawFile.includes(" -> ") ? rawFile.split(" -> ").pop()! : rawFile;
+      return { code, file };
+    })
+    .filter((e) => Boolean(e.file));
 
-  if (changedFiles.length === 0) {
+  if (entries.length === 0) {
     return "nothing_to_commit";
   }
 
-  for (const rel of changedFiles) {
-    if (isExcludedSecretFile(rel)) {
-      throw new PolicyError(`secret_file_commit_blocked:${rel}`);
+  for (const { file } of entries) {
+    if (isExcludedSecretFile(file)) {
+      throw new PolicyError(`secret_file_commit_blocked:${file}`);
     }
     if (scope === "staging") {
-      assertMutableControlRepoPath(rel);
+      assertMutableControlRepoPath(file);
     }
   }
 
-  await runGit(dir, ["add", "--", ...changedFiles], cfg, false);
+  const toStage = entries.filter((e) => e.code[0] !== "D").map((e) => e.file);
+  if (toStage.length > 0) {
+    await runGit(dir, ["add", "--", ...toStage], cfg, false);
+  }
   return runGit(dir, ["commit", "-m", cleanMsg], cfg, false);
+}
+
+export async function gitRmSafe(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  relPath: string,
+  appName?: string,
+): Promise<string> {
+  if (scope === "templates") throw new PolicyError("templates_read_only");
+  const raw = relPath.trim();
+  assertNoFlag(raw, "path");
+  const clean = path.posix.normalize(raw.replaceAll("\\", "/")).replace(/^\/+/, "");
+  if (!clean || clean === "." || clean.startsWith("..") || clean.includes("/../")) {
+    throw new PolicyError("invalid_path", 400);
+  }
+  if (isExcludedSecretFile(clean)) {
+    throw new PolicyError(`secret_file_rm_blocked:${clean}`);
+  }
+  if (scope === "staging") {
+    assertMutableControlRepoPath(clean);
+  }
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  resolveSafePath(dir, clean);
+  return runGit(dir, ["rm", "--", clean], cfg, false);
 }
 
 export async function gitMergeSafe(
