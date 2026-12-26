@@ -125,6 +125,7 @@ services:
       DEPLOYER_TOKEN_FILE: "/run/secrets/kernel_to_deployer_token"
       JWT_SECRET_FILE: "/run/secrets/jwt_secret"
       KERNEL_LLM_BASE_URL: "http://kernel:3000/internal/llm/v1"
+      GITHUB_ORG: "${GITHUB_ORG:-}"
       HOST_PROC_DIR: "/host/proc"
       HOST_ROOT_DIR: "/host/root"
     volumes:

@@ -68,7 +68,7 @@ bash -n scripts/sunday-ctl scripts/backup-sqlite.sh
 
 ## Host Bootstrap Checklist
 
-1. Copy `sentinel/routes.yaml.example` to `sentinel/routes.yaml` and `sentinel/secrets.yaml.example` to `sentinel/secrets.yaml`, filling in your GitHub Org and control repo coordinates.
+1. Copy `sentinel/routes.yaml.example` to `sentinel/routes.yaml` and `sentinel/secrets.yaml.example` to `sentinel/secrets.yaml`, filling in your GitHub Org and control repo coordinates. Set `GITHUB_ORG=<your-org>` in your host environment (or `.env` alongside `docker-compose.yml`) so `kernel`'s `git_init` matches `sentinel`'s `github_org`.
 2. Provision `0400` secret files under `/etc/sunday/secrets/` split by owning UID:
    - `sentinel/` (`65532:65532`): `openrouter_key`, `github_pat`, `kernel_to_sentinel_token`, `admin_totp_secret`
    - `sentinel-rw/` (`65532:65532`, mode `0700`): empty directory for zero-restart rotated secrets
