@@ -7,20 +7,22 @@ export function esc(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse"><stop stop-color="#4f8cff"/><stop offset=".52" stop-color="#9b72ff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="#0e0f12"/><path d="M16 4.5c1.1 6.1 5.4 10.4 11.5 11.5-6.1 1.1-10.4 5.4-11.5 11.5-1.1-6.1-5.4-10.4-11.5-11.5C10.6 14.9 14.9 10.6 16 4.5Z" fill="url(#g)"/></svg>`;
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="4" y1="6" x2="28" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#fbbf24"/><stop offset=".55" stop-color="#f97316"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="#0e0f12"/><path d="M6.5 19.5a9.5 9.5 0 0 1 19 0Z" fill="url(#g)"/><rect x="4" y="21.5" width="24" height="2.6" rx="1.3" fill="#e5e7eb"/></svg>`;
 
 const FAVICON_DATA_URI = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
 
-export function brandSpark(size = 24, gradId = "sunday-spark"): string {
+export function brandSpark(size = 24, gradId = "sunday-sun"): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true" class="shrink-0">
   <defs>
-    <linearGradient id="${gradId}" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#4f8cff"/>
-      <stop offset="0.52" stop-color="#9b72ff"/>
-      <stop offset="1" stop-color="#22d3ee"/>
+    <linearGradient id="${gradId}" x1="4" y1="6" x2="28" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fbbf24"/>
+      <stop offset="0.55" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#a855f7"/>
     </linearGradient>
   </defs>
-  <path d="M16 2.5C17.4 10.1 21.9 14.6 29.5 16C21.9 17.4 17.4 21.9 16 29.5C14.6 21.9 10.1 17.4 2.5 16C10.1 14.6 14.6 10.1 16 2.5Z" fill="url(#${gradId})"/>
+  <path d="M6.5 19.5a9.5 9.5 0 0 1 19 0Z" fill="url(#${gradId})"/>
+  <rect x="4" y="21.5" width="24" height="2.4" rx="1.2" fill="currentColor" fill-opacity="0.9"/>
+  <rect x="8.5" y="25.8" width="15" height="2" rx="1" fill="currentColor" fill-opacity="0.45"/>
 </svg>`;
 }
 
