@@ -1,34 +1,34 @@
-# Kernel UI
+# Kernel UI & Sub-App Style Guide
+Purpose: Documents the mobile-first Tailwind v4 kernel UI architecture, Horizon Sun Terracotta theme, per-message tool disclosures, live status/aurora UX, auto-titled sessions, and sub-app styling conventions.
 
-Purpose: Documents the kernel UI stack — server-rendered HTML + HTMX/Alpine (no build pipeline), the two-state light/dark theme engine, the shared layout module, and the CSS token/utility layer in `kernel/ui/`.
+## Architecture (`kernel/ui/`)
+- **Zero-build styling:** Loads **Tailwind CSS v4 Browser CDN** (`@tailwindcss/browser@4`) in `kernel/ui/layout.ts` alongside a slim `kernel/ui/static/app.css` containing only semantic theme tokens, ambient glows, `.prose-sunday` markdown styles, smooth `<details>` disclosure transitions, and `aurora-active` / `shimmer-bar` animations.
+- **Brand mark & favicon:** Original **Horizon Sun** SVG (`brandSpark()` in `layout.ts`) using `currentColor` horizon bars so it stays crisp on dark and light themes, also embedded as `<link rel="icon" type="image/svg+xml">`.
+- **Shared shell:** `layout()` and sticky translucent `topbar()` in `layout.ts` provide consistent navigation, username chip, theme toggle (`data-theme` + `localStorage` + `sunday:theme-changed` event), and logout across `/login`, `/`, `/chat`, and `/metrics`.
 
-## Stack & Constraints
-- Server-rendered HTML from `kernel/ui/` TypeScript string builders; HTMX 2.0.4 + Alpine.js 3.14.8 via pinned CDN; single hand-authored stylesheet at `kernel/ui/static/app.css` served as `/static/app.css`.
-- No build pipeline, no new dependencies (agent-writable surface is `kernel/ui/**` and `kernel/features/**` only — see `docs/chat-agent-sessions.md`).
+## Palette (Horizon Sun — Terracotta)
+- **Dark (default):** `--bg: #0e0f12`, `--surface: #161820`, `--surface-2: #1e212c`, `--text: #eef0f6`, `--muted: #98a2b3`, `--accent: #d97757`, `--amber: #e6b873`, `--violet: #9c82c9`, `--user-bubble: #231f24`.
+- **Light (`[data-theme="light"]`):** `--bg: #f7f8fc`, `--surface: #ffffff`, `--surface-2: #f1f3f9`, `--text: #111827`, `--muted: #5b6478`, `--accent: #c25d3d`, `--amber: #b88435`, `--violet: #765ca6`, `--user-bubble: #f6ebe6`.
+- **Motion:** All animations (`aurora-active`, `shimmer-bar`, `spark-thinking`, `<details>` disclosure) respect `@media (prefers-reduced-motion: reduce)`.
 
-## Theme Engine (shipped via PR #9 + `feat/modern-kernel-ui`)
-- `data-theme` on `<html>` is always exactly `"light"` or `"dark"` — never removed. Resolution order: stored `localStorage.theme` → system `prefers-color-scheme` → `dark` default.
-- Bootstrap script lives once in `kernel/ui/layout.ts` `layout()` (render-blocking, no flash); the duplicated copies in `pages.ts`/`metrics.ts` and the `prefers-color-scheme` CSS fallback block were removed.
-- Per-theme `color-scheme: dark` / `color-scheme: light` so native controls (selects, scrollbars, file inputs) follow the manual toggle.
-- Cross-tab sync via the `storage` event; system scheme changes are followed only while no stored preference exists.
-- Toggles dispatch `sunday:theme-changed` (CustomEvent, `detail.theme`); the metrics dashboard subscribes so Chart.js colors re-render on manual toggles (system listener kept as fallback).
-- Toggle is an icon button (inline SVG sun/moon) with `aria-pressed` and a dynamic `aria-label`; button state syncs across all `[data-theme-toggle]` instances.
+## Chat UX & Minimal Backend Support (`kernel/ui/pages.ts`, `kernel/server.ts`)
+- **Two-person flow:** Drops redundant `"user"` / `"assistant"` labels — user prompts render in right-aligned soft pill bubbles; Sunday replies flow left-aligned beside the Horizon Sun avatar.
+- **Per-message tool dropdowns:** `groupMessagesWithTools()` folds `role = 'tool'` rows from `messages` onto each reply (zero DB migration); live turns accumulate `toolEvents` and attach them on `assistant_done` inside a smooth native `<details class="tool-disclosure">` accordion (`interpolate-size` with graceful fallback).
+- **Pre-response aurora state:** Pulsating sunrise gradient halo around the floating composer pill and shimmering inline spark bars appear from submit / `turn_started` until the first `assistant_delta`.
+- **Live bottom status pill:** Reactive dot + label next to the attach icon (`Idle`, `Sending…`, `Thinking…`, `Running <tool> <target>…`, `Streaming…`, `Awaiting approval`, `Paused (step cap)`, `Stopped`, `Error`). Upload feedback uses a separate transient chip so it never hides agent state.
+- **Auto-titled sessions & rename:** `deriveSessionTitle()` derives concise titles from the first user prompt (zero extra LLM calls) and backfills existing `"New Session"` rows on `GET /chat`. `PATCH /api/sessions/:id` powers inline rename in the sidebar.
+- **Floating composer:** Rounded-3xl card with `field-sizing: content` auto-growing textarea, aligned attach button, live status pill, and circular Send/Stop button.
 
-## Shared Layout Module (`kernel/ui/layout.ts`)
-- Exports `esc()` (HTML escaping), `themeToggle()`, and `layout(title, body, {headExtra})`.
-- All four pages (login, home, chat, metrics) render through the single `layout()`; `metrics.ts` no longer builds its own `<head>`/theme script.
+## Mobile-First Checklist (Every Screen)
+- **`/login`:** `min-h-[100dvh]`, `px-4`, `h-11` inputs/buttons, `inputmode="numeric"` on TOTP.
+- **`/` (Home):** `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`, wrapped topbar, `>= 40px` touch targets.
+- **`/chat`:** `h-[100dvh]` flex shell, slide-over session drawer with backdrop on `< lg`, compact wrapping toolbar, `overflow-x-auto` code/diff blocks, `safe-area-inset-bottom` composer padding.
+- **`/metrics`:** Responsive KPI grid (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`), horizontally scrollable range presets and data tables, stacked custom date inputs, theme-aware Chart.js charts.
+- **Note:** `/admin/secrets` is served by `sentinel` (Frozen Core).
 
-## CSS Token Layer (`kernel/ui/static/app.css`)
-- Dark palette on `:root`; light palette only under `[data-theme="light"]`. Tokens: `--bg, --panel, --panel-hover, --border, --border-hover, --text, --muted, --accent, --accent-hover, --danger, --danger-hover, --ok, --ok-hover`.
-- Shape/elevation/motion: `--radius` (10px), `--radius-sm` (6px), `--shadow`, `--shadow-sm`, `--transition`, `--focus-ring`, `--font-mono`.
-- Component classes: `.btn` (+`-primary`/`-danger`/`-sm`, disabled states), `.tile`, `.badge`, `.approval-card` (elevated via `--shadow`), `.error-banner` (tinted via `color-mix` with graceful fallback), `.chat-toolbar`.
-- Minimal utility layer replaces all inline `style=` attributes in markup: `.flex`, `.items-center`, `.justify-between`, `.gap-1..4`, `.w-full`, `.m-0`, `.mt-0..3`, `.truncate` (with `min-width: 0`), `.pre-wrap`.
-- Accessibility & polish: `a:focus-visible` rings, `:focus-visible` on buttons, `prefers-reduced-motion` guards, `::selection`, global `h1` scale, `code` chip styling with `pre code` reset, sticky topbar, styled `::file-selector-button`, table row hover.
-
-## Page Notes
-- **Metrics:** charts read colors from CSS variables at render time; KPI/table styling shares tokens with the rest of the shell.
-- **Chat:** toolbar/sidebar/composer use the utility layer; Alpine wiring (`isBusy` locks, SSE replay, approval flow) is unchanged by design — only markup, classes, and styles moved.
-
-## History
-- PR #9 (`bc169bd`): initial dark/light toggle.
-- `feat/modern-kernel-ui`: `622065e` shared layout extraction · `c60719d` two-state theme engine · `f697a39` system-preference following · `2217b61` metrics on shared layout + chart re-render · `c7f9b43` icon toggle · `548f14a` inline-style removal/utility layer · `5171d69` token polish pass.
+## Sub-App Style Guide (`sunday-app-*`)
+- **CSS & zero build:** Prefer Tailwind v4 Browser CDN (`@tailwindcss/browser@4`) or minimal semantic tokens; avoid bloated hand-rolled utility sheets.
+- **Theme support:** Support dark and light via `[data-theme="light"]` and `prefers-color-scheme` using the Terracotta palette above.
+- **Mobile-first:** `min-h-[100dvh]`, `px-4 sm:px-6`, responsive grids, `>= 40px` touch targets, `overflow-x-auto` tables and code blocks, zero horizontal scroll at `375px`.
+- **Controls & hierarchy:** Uniform control heights (`h-9` toolbar, `h-10` primary form inputs/buttons), consistent `rounded-xl`/`rounded-2xl` radii, crisp focus rings, and `prefers-reduced-motion` respected.
+- **Subpath rule:** Prefix all links, assets, `fetch()`, and redirects with `url()` / `URL()` (`BASE_PATH`).
