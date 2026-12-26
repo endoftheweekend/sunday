@@ -24,6 +24,7 @@ import {
   gitCheckoutBranch,
   gitCommitSafe,
   gitFetchViaSentinel,
+  gitInitAppRepo,
   gitLog,
   gitMergeSafe,
   gitPushBranchViaSentinel,
@@ -256,6 +257,15 @@ test("sandbox read/search excludes secrets, allows Frozen Core reads, and blocks
     assert.equal(logRes.trim().split("\n").length, 2);
 
     await assert.rejects(() => gitFetchViaSentinel(sbCfg, "templates"), PolicyError);
+
+    await assert.rejects(() => gitInitAppRepo(sbCfg, "staging", "todo", "my-org"), PolicyError);
+    await assert.rejects(() => gitInitAppRepo(sbCfg, "templates", "todo", "my-org"), PolicyError);
+    const appDir = path.join(root, "todo");
+    fs.mkdirSync(appDir, { recursive: true });
+    const initOut = await gitInitAppRepo(sbCfg, "app", "todo", "my-org");
+    assert.match(initOut, /origin -> http:\/\/127\.0\.0\.1:9\/v1\/github\/git\/my-org\/sunday-app-todo\.git/);
+    assert.equal(fs.existsSync(path.join(appDir, ".git")), true);
+    fs.rmSync(appDir, { recursive: true, force: true });
 
     await assert.rejects(() => gitMergeSafe(sbCfg, "templates", "main"), PolicyError);
     await assert.rejects(() => gitMergeSafe(sbCfg, "staging", "--abort"), PolicyError);

@@ -251,6 +251,35 @@ async function runGit(
   }
 }
 
+export async function gitInitAppRepo(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  appName?: string,
+  githubOrg?: string,
+): Promise<string> {
+  if (scope !== "app") throw new PolicyError("git_init_app_scope_only");
+  if (!appName) throw new PolicyError("app_name_required", 400);
+  const dir = resolveScopeRoot(cfg, "app", appName);
+  const objectFormat = process.env.GIT_OBJECT_FORMAT?.trim() || "sha256";
+  if (objectFormat !== "sha1" && objectFormat !== "sha256") {
+    throw new PolicyError("invalid_git_object_format", 400);
+  }
+  const initOut = await runGit(dir, ["init", "-b", "main", `--object-format=${objectFormat}`], cfg, false);
+  await runGit(dir, ["config", "user.name", "sunday-agent"], cfg, false);
+  await runGit(dir, ["config", "user.email", "sunday@localhost"], cfg, false);
+  const org = githubOrg?.trim();
+  if (org && OWNER_REPO_RE.test(org)) {
+    const repoName = appName.startsWith("sunday-app-") ? appName : `sunday-app-${appName}`;
+    const remoteUrl = `${cfg.sentinelUrl.replace(/\/+$/, "")}/v1/github/git/${encodeURIComponent(org)}/${encodeURIComponent(`${repoName}.git`)}`;
+    const remotes = await runGit(dir, ["remote"], cfg, false);
+    if (!remotes.split(/\r?\n/).includes("origin")) {
+      await runGit(dir, ["remote", "add", "origin", remoteUrl], cfg, false);
+    }
+    return `${initOut}\norigin -> ${remoteUrl}`;
+  }
+  return initOut;
+}
+
 export async function gitCloneViaSentinel(
   cfg: SandboxConfig,
   scope: SandboxScope,

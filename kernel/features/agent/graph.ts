@@ -21,6 +21,7 @@ import {
   gitCommitSafe,
   gitDiff,
   gitFetchViaSentinel,
+  gitInitAppRepo,
   gitLog,
   gitMergeSafe,
   gitPushBranchViaSentinel,
@@ -419,6 +420,21 @@ const TOOL_SCHEMAS = [
   {
     type: "function",
     function: {
+      name: "git_init",
+      description: "Initialize a new git repo inside apps/<app_name> (app scope only) and set origin to the configured GitHub org via sentinel.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["app"] },
+          app_name: { type: "string" },
+        },
+        required: ["scope", "app_name"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "git_clone_repo",
       description: "Clone or fetch a GitHub repo via sentinel proxy into staging or workspace/apps/<app_name>.",
       parameters: {
@@ -676,6 +692,8 @@ async function executeSafeTool(
       fs.writeFileSync(safe, content, "utf8");
       return JSON.stringify({ ok: true, scope: writeScope, path: rel });
     }
+    case "git_init":
+      return await gitInitAppRepo(sb, scope, appName, deps.githubOrg);
     case "git_clone_repo":
       return await gitCloneViaSentinel(sb, scope, String(args.owner ?? ""), String(args.repo ?? ""), appName);
     case "git_checkout_branch":
@@ -826,7 +844,7 @@ function stableToolKey(name: string, args: Record<string, unknown>): string {
 }
 
 function toolDisplayTarget(args: Record<string, unknown>): string {
-  for (const key of ["path", "file", "branch", "source_branch", "dir", "repo"]) {
+  for (const key of ["path", "file", "branch", "source_branch", "dir", "repo", "app_name"]) {
     const v = args[key];
     if (typeof v === "string" && v.trim()) return v.trim();
   }
