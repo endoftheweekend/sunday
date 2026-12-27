@@ -26,7 +26,7 @@ Purpose: Describes HTMX/Alpine SSE streaming, detached background turns, LangGra
 | `create_app_repo` | `app` (`^[a-z0-9][a-z0-9-]{0,30}$`) | `visibility` (`public` \| `private`), `description` | Fails with `github_org_not_configured` if `GITHUB_ORG` is empty |
 | `create_and_deploy_app` | `app`, `commit_sha` (`^[a-fA-F0-9]{7,64}$`, non-zero) | `title`, `visibility`, `memory_mb`, `cpus`, `llm_enabled`, `allowed_models`, `max_rpm`, `daily_budget_usd` | Never pass `"0000000"`; `repo_url` falls back to `org` if `GITHUB_ORG` unset |
 | `deploy_app` | `app`, `commit_sha` (`^[a-fA-F0-9]{7,64}$`, non-zero) | `title`, `visibility`, `memory_mb`, `cpus`, `llm_enabled`, `allowed_models`, `max_rpm`, `daily_budget_usd` | Updates `commit_sha` & `status: "running"` in `apps/registry.json` on success |
-| `open_pr` | `owner`, `repo`, `head` (+ `scope` if `push_branch: true`) | `base` (default `main`), `scope`, `app_name`, `push_branch`, `title`, `body` | Rejects missing coords before queuing approval card |
+| `open_pr` | `repo`, `head` (`owner` optional for `app` scope — defaults to `GITHUB_ORG`; `scope` required if `push_branch: true`) | `owner`, `base` (default `main`), `scope`, `app_name`, `push_branch`, `title`, `body` | Rejects missing coords before queuing approval card |
 
 ## Sandbox Read, Edit & Git Tools (`kernel/features/agent/sandbox.ts`)
 - **Docs-first rule:** Read the relevant `docs/*.md` after `triage_docs` before skimming source code. Use `list_files`, `read_file`, and `search_code` only when editing a specific file or resolving doubts not covered by the docs.

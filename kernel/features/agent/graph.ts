@@ -356,13 +356,19 @@ export async function executeApprovedProposal(
     }
   } else if (proposal.actionType === "open_pr") {
     const head = String(proposal.payload.head ?? "");
+    const owner =
+      String(proposal.payload.owner ?? "").trim() ||
+      (proposal.payload.scope === "app" ? deps.githubOrg?.trim() ?? "" : "");
+    if (!owner) {
+      throw new PolicyError("github_owner_required", 400);
+    }
     if (proposal.payload.push_branch && proposal.payload.scope && head) {
       const scope = String(proposal.payload.scope) as SandboxScope;
       const appName = typeof proposal.payload.app_name === "string" ? proposal.payload.app_name : undefined;
       result.push = await gitPushBranchViaSentinel(toSandboxConfig(deps), scope, head, appName);
     }
     result.pr = await deps.sentinel.createPullRequest(
-      String(proposal.payload.owner ?? ""),
+      owner,
       String(proposal.payload.repo ?? ""),
       {
         title: String(proposal.payload.title ?? proposal.summary),
@@ -519,7 +525,7 @@ const TOOL_SCHEMAS = [
     type: "function",
     function: {
       name: "git_clone_repo",
-      description: "Clone or fetch a GitHub repo via sentinel proxy into staging or workspace/apps/<app_name>.",
+      description: "Clone or fetch a GitHub repo via sentinel proxy into staging or workspace/apps/<app_name>. For app scope, owner defaults to the configured GITHUB_ORG.",
       parameters: {
         type: "object",
         properties: {
@@ -528,7 +534,7 @@ const TOOL_SCHEMAS = [
           repo: { type: "string" },
           app_name: { type: "string" },
         },
-        required: ["scope", "owner", "repo"],
+        required: ["scope", "repo"],
       },
     },
   },
@@ -809,8 +815,13 @@ async function executeSafeTool(
     }
     case "git_init":
       return await gitInitAppRepo(sb, scope, appName, deps.githubOrg);
-    case "git_clone_repo":
-      return await gitCloneViaSentinel(sb, scope, String(args.owner ?? ""), String(args.repo ?? ""), appName);
+    case "git_clone_repo": {
+      const owner = String(args.owner ?? "").trim() || (scope === "app" ? deps.githubOrg?.trim() ?? "" : "");
+      if (!owner) {
+        throw new PolicyError(scope === "app" ? "github_org_not_configured" : "invalid_repo_coords", 400);
+      }
+      return await gitCloneViaSentinel(sb, scope, owner, String(args.repo ?? ""), appName);
+    }
     case "git_checkout_branch":
       return await gitCheckoutBranch(sb, scope, String(args.branch ?? ""), appName);
     case "git_status":
@@ -1032,7 +1043,11 @@ function looksLikeUnfinishedIntent(text: string): boolean {
   return UNFINISHED_INTENT_RE.test(trimmed);
 }
 
-function validateProposalPayload(actionType: StagedProposal["actionType"], payload: Record<string, unknown>): string | null {
+function validateProposalPayload(
+  actionType: StagedProposal["actionType"],
+  payload: Record<string, unknown>,
+  githubOrg?: string,
+): string | null {
   if (actionType === "create_app_repo") {
     const app = typeof payload.app === "string" ? payload.app.trim() : "";
     if (!APP_SLUG_RE.test(app)) {
@@ -1052,7 +1067,10 @@ function validateProposalPayload(actionType: StagedProposal["actionType"], paylo
   }
   if (actionType === "open_pr") {
     const missing: string[] = [];
-    if (typeof payload.owner !== "string" || !payload.owner.trim()) missing.push("payload.owner");
+    const resolvedOwner =
+      (typeof payload.owner === "string" && payload.owner.trim()) ||
+      (payload.scope === "app" ? githubOrg?.trim() ?? "" : "");
+    if (!resolvedOwner) missing.push("payload.owner");
     if (typeof payload.repo !== "string" || !payload.repo.trim()) missing.push("payload.repo");
     if (typeof payload.head !== "string" || !payload.head.trim()) missing.push("payload.head");
     if (payload.push_branch && (typeof payload.scope !== "string" || !payload.scope.trim())) missing.push("payload.scope");
@@ -1136,7 +1154,7 @@ export async function runChatTurn(
       if (tc.name === "propose_action") {
         const actionType = (tc.args.action_type as StagedProposal["actionType"]) ?? "deploy_app";
         const payload = (tc.args.payload as Record<string, unknown>) ?? {};
-        const validationErr = validateProposalPayload(actionType, payload);
+        const validationErr = validateProposalPayload(actionType, payload, deps.githubOrg);
         if (validationErr) {
           const errSummary = `Tool error (${tc.name}): ${validationErr}`;
           persistToolSummary(deps.db, opts.sessionId, tc.name, tc.id, errSummary);

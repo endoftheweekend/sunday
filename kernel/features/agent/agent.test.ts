@@ -799,6 +799,24 @@ test("proposal validation, payload_sha256 binding, create_app_repo, githubOrg fa
       valEvents.some((e) => e.type === "tool_result" && e.payload.name === "propose_action" && e.payload.ok === false),
       true,
     );
+
+    // 7. open_pr on app scope defaults owner to deps.githubOrg when omitted
+    let prOwner = "";
+    const prSentinel = {
+      async createPullRequest(owner: string) {
+        prOwner = owner;
+        return { number: 1, html_url: `https://github.com/${owner}/sunday-app-notes/pull/1` };
+      },
+    } as unknown as SentinelClient;
+    const prProp = createApprovalRecord(db, "s1", "t1", {
+      actionType: "open_pr",
+      target: "sunday-app-notes",
+      summary: "Open PR",
+      diffText: "diff",
+      payload: { scope: "app", app_name: "notes", repo: "sunday-app-notes", head: "feat/init", base: "main" },
+    });
+    await executeApprovedProposal({ ...deps, sentinel: prSentinel }, prProp);
+    assert.equal(prOwner, "myorg");
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
