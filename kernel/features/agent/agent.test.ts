@@ -662,3 +662,145 @@ test("runChatTurn rejects empty finish_reason=length responses and deduplicates 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("proposal validation, payload_sha256 binding, create_app_repo, githubOrg fallback, and deploy_app registry update", async () => {
+  const db = openDatabase(":memory:");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-harden-"));
+  const regPath = path.join(tmpDir, "registry.json");
+  const appsDir = path.join(tmpDir, "apps");
+  fs.mkdirSync(path.join(appsDir, "notes"), { recursive: true });
+  let createdRepos: Array<{ name: string; private?: boolean }> = [];
+  let deployedShas: string[] = [];
+
+  const sentinel = {
+    async createAppRepo(body: { name: string; private?: boolean }) {
+      createdRepos.push(body);
+      return { ok: true, full_name: `myorg/${body.name}` };
+    },
+  } as unknown as SentinelClient;
+  const deployer = {
+    async deploy(_app: string, req: { commit_sha: string }) {
+      deployedShas.push(req.commit_sha);
+      return { ok: true, route: "/apps/notes/" };
+    },
+  } as unknown as DeployerClient;
+
+  const deps = {
+    db,
+    sentinel,
+    deployer,
+    docsDir: tmpDir,
+    appsWorkspaceDir: appsDir,
+    stagingDir: tmpDir,
+    registryPath: regPath,
+    githubOrg: "myorg",
+  };
+
+  try {
+    db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Harden')").run();
+    db.prepare("INSERT INTO turns (id, session_id, status, model) VALUES ('t1', 's1', 'running', 'm:free')").run();
+
+    // 1. create_app_repo succeeds with githubOrg and rejects when empty
+    const repoProp = createApprovalRecord(db, "s1", "t1", {
+      actionType: "create_app_repo",
+      target: "sunday-app-notes",
+      summary: "Create notes repo",
+      diffText: "create notes",
+      payload: { app: "notes", visibility: "public" },
+    });
+    const repoOut = await executeApprovedProposal(deps, repoProp);
+    assert.equal(repoOut.repo_url, "https://github.com/myorg/sunday-app-notes");
+    assert.equal(createdRepos.length, 1);
+
+    await assert.rejects(
+      () => executeApprovedProposal({ ...deps, githubOrg: "" }, repoProp),
+      (err: unknown) => err instanceof PolicyError && err.message === "github_org_not_configured",
+    );
+
+    // 2. Tampered payload rejected by payload_sha256 (409)
+    await assert.rejects(
+      () => executeApprovedProposal(deps, { ...repoProp, payload: { app: "notes", visibility: "private" } }),
+      (err: unknown) => err instanceof PolicyError && err.statusCode === 409 && err.message === "payload_hash_mismatch",
+    );
+
+    // 3. Reject missing / all-zero commit_sha
+    const badShaProp = createApprovalRecord(db, "s1", "t1", {
+      actionType: "deploy_app",
+      target: "notes",
+      summary: "Bad sha",
+      diffText: "deploy",
+      payload: { app: "notes", commit_sha: "0000000" },
+    });
+    await assert.rejects(
+      () => executeApprovedProposal(deps, badShaProp),
+      (err: unknown) => err instanceof PolicyError && err.message === "invalid_commit_sha",
+    );
+
+    // 4. create_and_deploy_app with empty githubOrg uses 'org' fallback, never '//'
+    const cndProp = createApprovalRecord(db, "s1", "t1", {
+      actionType: "create_and_deploy_app",
+      target: "notes",
+      summary: "Create and deploy notes",
+      diffText: "initial notes",
+      payload: { app: "notes", title: "Notes", commit_sha: "1a2b3c4d" },
+    });
+    await executeApprovedProposal({ ...deps, githubOrg: "" }, cndProp);
+    const regAfterCreate = JSON.parse(fs.readFileSync(regPath, "utf8")) as { apps: Record<string, { repo_url: string; commit_sha: string; title: string; status: string }> };
+    assert.equal(regAfterCreate.apps.notes?.repo_url, "https://github.com/org/sunday-app-notes");
+    assert.equal(regAfterCreate.apps.notes?.commit_sha, "1a2b3c4d");
+
+    // 5. deploy_app updates commit_sha and status while preserving metadata
+    const redeployProp = createApprovalRecord(db, "s1", "t1", {
+      actionType: "deploy_app",
+      target: "notes",
+      summary: "Redeploy notes",
+      diffText: "redeploy notes",
+      payload: { app: "notes", commit_sha: "9f8e7d6c5b4a" },
+    });
+    await executeApprovedProposal(deps, redeployProp);
+    const regAfterRedeploy = JSON.parse(fs.readFileSync(regPath, "utf8")) as { apps: Record<string, { repo_url: string; commit_sha: string; title: string; status: string }> };
+    assert.equal(regAfterRedeploy.apps.notes?.commit_sha, "9f8e7d6c5b4a");
+    assert.equal(regAfterRedeploy.apps.notes?.title, "Notes");
+    assert.equal(regAfterRedeploy.apps.notes?.repo_url, "https://github.com/org/sunday-app-notes");
+    assert.equal(regAfterRedeploy.apps.notes?.status, "running");
+    assert.deepEqual(deployedShas, ["1a2b3c4d", "9f8e7d6c5b4a"]);
+
+    // 6. validateProposalPayload rejects bad deploy payloads via runChatTurn
+    let step = 0;
+    const valSentinel = {
+      async chatCompletions() {
+        step++;
+        if (step === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"p1","function":{"name":"propose_action","arguments":"{\\"action_type\\":\\"deploy_app\\",\\"target\\":\\"notes\\",\\"summary\\":\\"bad\\",\\"diff_text\\":\\"d\\",\\"payload\\":{\\"app\\":\\"notes\\",\\"commit_sha\\":\\"0000000\\"}}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"stopped"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const valEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const valStatus = await runChatTurn(
+      { ...deps, sentinel: valSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 3,
+        signal: new AbortController().signal,
+        emit: (type, payload) => valEvents.push({ type, payload }),
+      },
+    );
+    assert.equal(valStatus, "completed");
+    assert.equal(
+      valEvents.some((e) => e.type === "tool_result" && e.payload.name === "propose_action" && e.payload.ok === false),
+      true,
+    );
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

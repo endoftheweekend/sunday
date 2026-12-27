@@ -45,16 +45,15 @@ Verify the `Dockerfile` builds cleanly for `linux/arm64`:
 docker build --platform linux/arm64 -t sunday-app-<name>:dev /srv/sunday/workspace/apps/<name>
 ```
 
-## 4. Initialize Git, Create the GitHub Repo & Push (via `sentinel`)
-Repos live in the configured GitHub Organization (`github_org` in `sentinel/routes.yaml`), are created with `hash_algorithm: "sha256"` and `auto_init: false` (empty repo, no stray GitHub commit), and are **public by default** unless marked `private: true`. `sentinel` uses the `github_pat` stored in `/run/secrets/github_pat` (or `/run/secrets-rw/github_pat` after rotation via `/admin/secrets`).
+## 4. Create the GitHub Repo, Clone & Branch (via `sentinel`)
+Repos live in the configured GitHub Organization (`github_org` in `sentinel/routes.yaml`), are created with `hash_algorithm: "sha256"` and `auto_init: true` (initializes `main` with `README.md` atomically), and are **public by default** unless marked `private: true`. `sentinel` uses the `github_pat` stored in `/run/secrets/github_pat` (or `/run/secrets-rw/github_pat` after rotation via `/admin/secrets`).
 
 ### Required Branch Order (avoid unrelated-history PR errors)
-1. **Initialize the local repo first** with `git_init` (`scope: "app"`, `app_name: "<name>"`). This initializes a `sha256` repo and wires `origin` to the configured org.
-2. **Create the GitHub repo** via `create_and_deploy_app` (or `POST /v1/github/create-app-repo`).
-3. **Commit and push `main` first** (Sentinel allows pushing `refs/heads/main` on `sunday-app-*` sub-app repos; it only blocks `main` pushes on the control repo `sunday`).
-4. **Branch off `feat/<slug>` from `main`** for subsequent changes and open PRs against `main` so branches always share common history with `main`.
+1. **Create/init the GitHub repo first** by proposing `create_app_repo` (Tier 3 approval). Sentinel creates the `sha256` repo with an initial `README.md` commit on `main`.
+2. **Clone into the workspace** with `git_clone_repo` (`scope: "app"`, `app_name: "<name>"`, `owner: "<org>"`, `repo: "sunday-app-<name>"`).
+3. **Branch off `feat/<slug>` from `main`** using `git_checkout_branch`, scaffold/edit the app, commit with `git_commit`, and propose `open_pr` (with `push_branch: true`). Because `feat/<slug>` branches from GitHub's `main`, PRs always share history cleanly.
 
-- **From `/chat` (preferred):** Ask **sunday** to propose `create_and_deploy_app`. Approving the SHA-256 diff-hash card calls `POST /v1/github/create-app-repo` on `sentinel`, deploys, and updates `apps/registry.json`.
+- **From `/chat` (preferred):** Follow the `create_app_repo` → `git_clone_repo` → `git_checkout_branch("feat/<slug>")` → `open_pr` flow, then propose `create_and_deploy_app` or `deploy_app` with the real non-zero commit SHA (`7–64` hex chars).
 - **Direct API (operator/testing):**
   ```text
   POST http://sentinel:8081/v1/github/create-app-repo

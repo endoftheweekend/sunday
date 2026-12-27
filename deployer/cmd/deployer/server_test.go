@@ -97,7 +97,21 @@ func TestDeployerPoliciesAndImageRetention(t *testing.T) {
 		}
 	}
 
-	shas := []string{"1111111", "2222222", "3333333"}
+	for _, badSHA := range []string{"0000000", "0000000000000000000000000000000000000000", "short", "zzzzzzz"} {
+		body := `{"commit_sha":"` + badSHA + `","workspace_rel_path":"demo","llm_enabled":false}`
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/apps/demo/deploy", strings.NewReader(body))
+		req.Header.Set("X-Deployer-Token", "deploy-secret")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("deploy bad SHA %s status = %d, want 400", badSHA, resp.StatusCode)
+		}
+	}
+
+	shas := []string{"1111111", "2222222", strings.Repeat("a", 64)}
 	for _, sha := range shas {
 		body := `{"commit_sha":"` + sha + `","workspace_rel_path":"demo","llm_enabled":false}`
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/apps/demo/deploy", strings.NewReader(body))

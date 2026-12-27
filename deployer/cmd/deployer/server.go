@@ -18,7 +18,7 @@ import (
 
 var (
 	appSlugRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
-	commitSHARe  = regexp.MustCompile(`^[a-fA-F0-9]{7,40}$`)
+	commitSHARe  = regexp.MustCompile(`^[a-fA-F0-9]{7,64}$`)
 	reservedApps = map[string]bool{
 		"nginx": true, "sentinel": true, "deployer": true, "kernel": true,
 		"sunday-nginx": true, "sunday-sentinel": true, "sunday-deployer": true, "sunday-kernel": true,
@@ -209,7 +209,7 @@ func (d *Deployer) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
 		return
 	}
-	if !commitSHARe.MatchString(req.CommitSHA) {
+	if !commitSHARe.MatchString(req.CommitSHA) || strings.Trim(req.CommitSHA, "0") == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_commit_sha"})
 		return
 	}

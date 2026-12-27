@@ -636,7 +636,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         const approvalId = decodeURIComponent(approvalMatch[1]!);
         const approved = approvalMatch[2] === "approve";
         const row = db
-          .prepare("SELECT id, session_id, turn_id, action_type, target, summary, diff_text, diff_sha256, payload_json, status FROM approvals WHERE id = ?")
+          .prepare("SELECT id, session_id, turn_id, action_type, target, summary, diff_text, diff_sha256, payload_sha256, payload_json, status FROM approvals WHERE id = ?")
           .get(approvalId) as {
             id: string;
             session_id: string;
@@ -646,6 +646,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             summary: string;
             diff_text: string;
             diff_sha256: string;
+            payload_sha256: string;
             payload_json: string;
             status: string;
           } | undefined;
@@ -670,6 +671,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           summary: row.summary,
           diffText: row.diff_text,
           diffSha256: row.diff_sha256,
+          payloadSha256: row.payload_sha256,
           payload: JSON.parse(row.payload_json) as Record<string, unknown>,
         };
         const appendApprovalMessage = (text: string): string => {

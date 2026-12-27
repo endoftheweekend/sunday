@@ -8,10 +8,12 @@ import type { DeployerClient } from "../../core/clients/deployer.js";
 import {
   assertMutableControlRepoPath,
   computeDiffSha256,
+  computePayloadSha256,
   PolicyError,
   redactSecrets,
   resolveSafePath,
   verifyDiffSha256,
+  verifyPayloadSha256,
 } from "../../core/policy/index.js";
 import { loadRegistry, saveRegistry } from "../../core/registry/index.js";
 import {
@@ -65,12 +67,22 @@ export interface StreamUsage {
 
 export interface StagedProposal {
   approvalId: string;
-  actionType: "create_and_deploy_app" | "deploy_app" | "open_pr";
+  actionType: "create_app_repo" | "create_and_deploy_app" | "deploy_app" | "open_pr";
   target: string;
   summary: string;
   diffText: string;
   diffSha256: string;
+  payloadSha256?: string;
   payload: Record<string, unknown>;
+}
+
+const APP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
+const COMMIT_SHA_RE = /^[a-fA-F0-9]{7,64}$/;
+
+function isValidCommitSha(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const s = value.trim();
+  return COMMIT_SHA_RE.test(s) && !/^0+$/.test(s);
 }
 
 const AgentState = Annotation.Root({
@@ -136,6 +148,7 @@ export function assembleContext(db: KernelDB, sessionId: string, tailLimit = 24)
     "You are sunday, the personal OS engineering agent on OCI Ampere ARM64.",
     "Never access secrets, modify Frozen Core (kernel/core/, sentinel/, deployer/, nginx/, scripts/), or push directly to main.",
     "You may read/search Frozen Core source in staging read-only to understand contracts.",
+    "For new sub-apps, always follow: propose create_app_repo (creates sha256 repo with auto_init README on main) -> git_clone_repo into apps/<name> -> git_checkout_branch feat/<slug> off main -> commit/push/open_pr.",
     "Before reading full docs/*.md files, triage them with triage_docs (first 2 lines only).",
     "Use list_files, read_file, and search_code to inspect staging/apps/templates before making edits or claims.",
     "When executing a task, invoke tools directly until done. Never end a turn by only announcing what you will do next without calling a tool.",
@@ -179,13 +192,14 @@ export function createApprovalRecord(
   db: KernelDB,
   sessionId: string,
   turnId: string,
-  input: Omit<StagedProposal, "approvalId" | "diffSha256">,
+  input: Omit<StagedProposal, "approvalId" | "diffSha256" | "payloadSha256">,
 ): StagedProposal {
   const approvalId = crypto.randomUUID();
   const diffSha256 = computeDiffSha256(input.diffText);
+  const payloadSha256 = computePayloadSha256(input.payload);
   db.prepare(
-    `INSERT INTO approvals (id, session_id, turn_id, action_type, target, summary, diff_text, diff_sha256, payload_json, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+    `INSERT INTO approvals (id, session_id, turn_id, action_type, target, summary, diff_text, diff_sha256, payload_sha256, payload_json, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
   ).run(
     approvalId,
     sessionId,
@@ -195,9 +209,10 @@ export function createApprovalRecord(
     input.summary,
     input.diffText,
     diffSha256,
+    payloadSha256,
     JSON.stringify(input.payload),
   );
-  return { ...input, approvalId, diffSha256 };
+  return { ...input, approvalId, diffSha256, payloadSha256 };
 }
 
 export function verifyAndLoadProposalContent(deps: AgentDeps, proposal: StagedProposal): string {
@@ -218,18 +233,42 @@ export async function executeApprovedProposal(
 ): Promise<Record<string, unknown>> {
   const currentContent = verifyAndLoadProposalContent(deps, proposal);
   verifyDiffSha256(proposal.diffSha256, currentContent);
+  verifyPayloadSha256(proposal.payloadSha256 ?? "", proposal.payload);
 
   const result: Record<string, unknown> = { approval_id: proposal.approvalId, action_type: proposal.actionType };
 
-  if (proposal.actionType === "create_and_deploy_app") {
-    const app = String(proposal.payload.app ?? proposal.target);
+  if (proposal.actionType === "create_app_repo") {
+    const app = String(proposal.payload.app ?? "").trim();
+    if (!APP_SLUG_RE.test(app)) {
+      throw new PolicyError("invalid_app_name", 400);
+    }
+    const org = deps.githubOrg?.trim();
+    if (!org) {
+      throw new PolicyError("github_org_not_configured", 400);
+    }
     const repoName = app.startsWith("sunday-app-") ? app : `sunday-app-${app}`;
     const isPrivate = proposal.payload.visibility === "private";
+    result.repo = await deps.sentinel.createAppRepo(
+      { name: repoName, description: String(proposal.payload.description ?? proposal.summary), private: isPrivate },
+      proposal.approvalId,
+    );
+    result.repo_url = `https://github.com/${org}/${repoName}`;
+  } else if (proposal.actionType === "create_and_deploy_app") {
+    const app = String(proposal.payload.app ?? proposal.target).trim();
+    if (!APP_SLUG_RE.test(app)) {
+      throw new PolicyError("invalid_app_name", 400);
+    }
+    const sha = String(proposal.payload.commit_sha ?? "").trim();
+    if (!isValidCommitSha(sha)) {
+      throw new PolicyError("invalid_commit_sha", 400);
+    }
+    const repoName = app.startsWith("sunday-app-") ? app : `sunday-app-${app}`;
+    const isPrivate = proposal.payload.visibility === "private";
+    const org = deps.githubOrg?.trim() || "org";
     result.repo = await deps.sentinel.createAppRepo(
       { name: repoName, description: proposal.summary, private: isPrivate },
       proposal.approvalId,
     );
-    const sha = String(proposal.payload.commit_sha ?? "0000000");
     const deployRes = await deps.deployer.deploy(app, {
       commit_sha: sha,
       workspace_rel_path: app,
@@ -243,7 +282,7 @@ export async function executeApprovedProposal(
       reg.apps[app] = {
         name: app,
         title: String(proposal.payload.title ?? app),
-        repo_url: `https://github.com/${deps.githubOrg ?? "org"}/${repoName}`,
+        repo_url: `https://github.com/${org}/${repoName}`,
         visibility: isPrivate ? "private" : "public",
         commit_sha: sha,
         route: `/apps/${app}/`,
@@ -264,15 +303,58 @@ export async function executeApprovedProposal(
       saveRegistry(deps.registryPath, reg);
     }
   } else if (proposal.actionType === "deploy_app") {
-    const app = String(proposal.payload.app ?? proposal.target);
-    const sha = String(proposal.payload.commit_sha ?? "0000000");
-    result.deploy = await deps.deployer.deploy(app, {
+    const app = String(proposal.payload.app ?? proposal.target).trim();
+    if (!APP_SLUG_RE.test(app)) {
+      throw new PolicyError("invalid_app_name", 400);
+    }
+    const sha = String(proposal.payload.commit_sha ?? "").trim();
+    if (!isValidCommitSha(sha)) {
+      throw new PolicyError("invalid_commit_sha", 400);
+    }
+    const deployRes = await deps.deployer.deploy(app, {
       commit_sha: sha,
       workspace_rel_path: app,
       llm_enabled: Boolean(proposal.payload.llm_enabled),
       llm_token: typeof proposal.payload.llm_token === "string" ? proposal.payload.llm_token : undefined,
       approval_id: proposal.approvalId,
     });
+    result.deploy = deployRes;
+    if (deployRes.ok) {
+      const reg = loadRegistry(deps.registryPath);
+      const existing = reg.apps[app];
+      if (existing) {
+        reg.apps[app] = {
+          ...existing,
+          commit_sha: sha,
+          status: "running",
+        };
+      } else {
+        const repoName = app.startsWith("sunday-app-") ? app : `sunday-app-${app}`;
+        const org = deps.githubOrg?.trim() || "org";
+        reg.apps[app] = {
+          name: app,
+          title: String(proposal.payload.title ?? app),
+          repo_url: `https://github.com/${org}/${repoName}`,
+          visibility: proposal.payload.visibility === "private" ? "private" : "public",
+          commit_sha: sha,
+          route: `/apps/${app}/`,
+          status: "running",
+          resources: {
+            memory_mb: Number(proposal.payload.memory_mb ?? 256),
+            cpus: Number(proposal.payload.cpus ?? 0.5),
+          },
+          llm: {
+            enabled: Boolean(proposal.payload.llm_enabled),
+            allowed_models: Array.isArray(proposal.payload.allowed_models)
+              ? (proposal.payload.allowed_models as string[])
+              : [],
+            max_rpm: Number(proposal.payload.max_rpm ?? 0),
+            daily_budget_usd: Number(proposal.payload.daily_budget_usd ?? 0),
+          },
+        };
+      }
+      saveRegistry(deps.registryPath, reg);
+    }
   } else if (proposal.actionType === "open_pr") {
     const head = String(proposal.payload.head ?? "");
     if (proposal.payload.push_branch && proposal.payload.scope && head) {
@@ -616,17 +698,24 @@ const TOOL_SCHEMAS = [
     type: "function",
     function: {
       name: "propose_action",
-      description: "Queue a SHA-256 bound approval card for repo creation, PR (with optional push_branch), or deploy. For open_pr, payload must include owner, repo, head, and optional base (default main), scope, app_name, push_branch, title, body.",
+      description: "Queue a SHA-256 bound approval card for create_app_repo (creates sha256 repo with auto_init README on main), create_and_deploy_app, deploy_app, or open_pr. For new sub-apps: propose create_app_repo first, then git_clone_repo into apps/<name>, branch feat/* off main, commit/push, and open_pr.",
       parameters: {
         type: "object",
         properties: {
-          action_type: { type: "string", enum: ["create_and_deploy_app", "deploy_app", "open_pr"] },
+          action_type: { type: "string", enum: ["create_app_repo", "create_and_deploy_app", "deploy_app", "open_pr"] },
           target: { type: "string" },
           summary: { type: "string" },
           diff_text: { type: "string" },
           payload: {
             type: "object",
             properties: {
+              app: { type: "string" },
+              commit_sha: { type: "string" },
+              visibility: { type: "string", enum: ["public", "private"] },
+              description: { type: "string" },
+              memory_mb: { type: "number" },
+              cpus: { type: "number" },
+              llm_enabled: { type: "boolean" },
               owner: { type: "string" },
               repo: { type: "string" },
               head: { type: "string" },
@@ -945,16 +1034,35 @@ function looksLikeUnfinishedIntent(text: string): boolean {
 }
 
 function validateProposalPayload(actionType: StagedProposal["actionType"], payload: Record<string, unknown>): string | null {
-  if (actionType !== "open_pr") return null;
-  const missing: string[] = [];
-  if (typeof payload.owner !== "string" || !payload.owner.trim()) missing.push("payload.owner");
-  if (typeof payload.repo !== "string" || !payload.repo.trim()) missing.push("payload.repo");
-  if (typeof payload.head !== "string" || !payload.head.trim()) missing.push("payload.head");
-  if (payload.push_branch && (typeof payload.scope !== "string" || !payload.scope.trim())) missing.push("payload.scope");
-  if (missing.length > 0) {
-    return `open_pr requires ${missing.join(", ")}`;
+  if (actionType === "create_app_repo") {
+    const app = typeof payload.app === "string" ? payload.app.trim() : "";
+    if (!APP_SLUG_RE.test(app)) {
+      return "create_app_repo requires valid payload.app slug (^[a-z0-9][a-z0-9-]{0,30}$)";
+    }
+    return null;
   }
-  return null;
+  if (actionType === "create_and_deploy_app" || actionType === "deploy_app") {
+    const missing: string[] = [];
+    const app = typeof payload.app === "string" ? payload.app.trim() : "";
+    if (!APP_SLUG_RE.test(app)) missing.push("payload.app (valid slug)");
+    if (!isValidCommitSha(payload.commit_sha)) missing.push("payload.commit_sha (non-zero 7-64 hex SHA)");
+    if (missing.length > 0) {
+      return `${actionType} requires ${missing.join(", ")}`;
+    }
+    return null;
+  }
+  if (actionType === "open_pr") {
+    const missing: string[] = [];
+    if (typeof payload.owner !== "string" || !payload.owner.trim()) missing.push("payload.owner");
+    if (typeof payload.repo !== "string" || !payload.repo.trim()) missing.push("payload.repo");
+    if (typeof payload.head !== "string" || !payload.head.trim()) missing.push("payload.head");
+    if (payload.push_branch && (typeof payload.scope !== "string" || !payload.scope.trim())) missing.push("payload.scope");
+    if (missing.length > 0) {
+      return `open_pr requires ${missing.join(", ")}`;
+    }
+    return null;
+  }
+  return `unsupported action_type: ${String(actionType)}`;
 }
 
 export async function runChatTurn(
