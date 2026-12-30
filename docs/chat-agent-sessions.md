@@ -24,8 +24,8 @@ Purpose: Describes HTMX/Alpine SSE streaming, detached background turns, LangGra
 | `action_type` | Required `payload` fields | Optional `payload` fields | Hard Constraints |
 | :--- | :--- | :--- | :--- |
 | `create_app_repo` | `app` (`^[a-z0-9][a-z0-9-]{0,30}$`) | `visibility` (`public` \| `private`), `description` | Fails with `github_org_not_configured` if `GITHUB_ORG` is empty |
-| `create_and_deploy_app` | `app`, `commit_sha` (`^[a-fA-F0-9]{7,64}$`, non-zero) | `title`, `visibility`, `memory_mb`, `cpus`, `llm_enabled`, `allowed_models`, `max_rpm`, `daily_budget_usd` | Never pass `"0000000"`; `repo_url` falls back to `org` if `GITHUB_ORG` unset |
-| `deploy_app` | `app`, `commit_sha` (`^[a-fA-F0-9]{7,64}$`, non-zero) | `title`, `visibility`, `memory_mb`, `cpus`, `llm_enabled`, `allowed_models`, `max_rpm`, `daily_budget_usd` | Updates `commit_sha` & `status: "running"` in `apps/registry.json` on success |
+| `create_and_deploy_app` | `app`, `commit_sha` (`^[a-fA-F0-9]{7,64}$`, non-zero) | `title`, `visibility`, `memory_mb`, `cpus`, `llm_enabled`, `allowed_models`, `max_rpm`, `daily_budget_usd` | **Also creates the GitHub repo** — use **only** when the repo has NOT been published yet (fails with `422` if it already exists). Never pass `"0000000"`. |
+| `deploy_app` | `app`, `commit_sha` (`^[a-fA-F0-9]{7,64}$`, non-zero) | `title`, `visibility`, `memory_mb`, `cpus`, `llm_enabled`, `allowed_models`, `max_rpm`, `daily_budget_usd` | Use once the GitHub repo already exists (e.g. after `create_app_repo`). Throws on `!deployRes.ok` so failed deploys never silently mark `executed`; updates `commit_sha` & `status: "running"` in `apps/registry.json` on success. |
 | `open_pr` | `repo`, `head` (`owner` optional for `app` scope — defaults to `GITHUB_ORG`; `scope` required if `push_branch: true`) | `owner`, `base` (default `main`), `scope`, `app_name`, `push_branch`, `title`, `body` | Rejects missing coords before queuing approval card |
 
 ## Sandbox Read, Edit & Git Tools (`kernel/features/agent/sandbox.ts`)

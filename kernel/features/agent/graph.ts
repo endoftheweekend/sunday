@@ -276,31 +276,33 @@ export async function executeApprovedProposal(
       approval_id: proposal.approvalId,
     });
     result.deploy = deployRes;
-    if (deployRes.ok) {
-      const reg = loadRegistry(deps.registryPath);
-      reg.apps[app] = {
-        name: app,
-        title: String(proposal.payload.title ?? app),
-        repo_url: `https://github.com/${org}/${repoName}`,
-        visibility: isPrivate ? "private" : "public",
-        commit_sha: sha,
-        route: `/apps/${app}/`,
-        status: "running",
-        resources: {
-          memory_mb: Number(proposal.payload.memory_mb ?? 256),
-          cpus: Number(proposal.payload.cpus ?? 0.5),
-        },
-        llm: {
-          enabled: Boolean(proposal.payload.llm_enabled),
-          allowed_models: Array.isArray(proposal.payload.allowed_models)
-            ? (proposal.payload.allowed_models as string[])
-            : [],
-          max_rpm: Number(proposal.payload.max_rpm ?? 0),
-          daily_budget_usd: Number(proposal.payload.daily_budget_usd ?? 0),
-        },
-      };
-      saveRegistry(deps.registryPath, reg);
+    if (!deployRes.ok) {
+      const detail = deployRes.logs ? `: ${deployRes.logs.slice(-400)}` : "";
+      throw new Error(`deploy_failed (${deployRes.error ?? "unknown"})${detail}`);
     }
+    const reg = loadRegistry(deps.registryPath);
+    reg.apps[app] = {
+      name: app,
+      title: String(proposal.payload.title ?? app),
+      repo_url: `https://github.com/${org}/${repoName}`,
+      visibility: isPrivate ? "private" : "public",
+      commit_sha: sha,
+      route: `/apps/${app}/`,
+      status: "running",
+      resources: {
+        memory_mb: Number(proposal.payload.memory_mb ?? 256),
+        cpus: Number(proposal.payload.cpus ?? 0.5),
+      },
+      llm: {
+        enabled: Boolean(proposal.payload.llm_enabled),
+        allowed_models: Array.isArray(proposal.payload.allowed_models)
+          ? (proposal.payload.allowed_models as string[])
+          : [],
+        max_rpm: Number(proposal.payload.max_rpm ?? 0),
+        daily_budget_usd: Number(proposal.payload.daily_budget_usd ?? 0),
+      },
+    };
+    saveRegistry(deps.registryPath, reg);
   } else if (proposal.actionType === "deploy_app") {
     const app = String(proposal.payload.app ?? proposal.target).trim();
     if (!APP_SLUG_RE.test(app)) {
@@ -318,42 +320,44 @@ export async function executeApprovedProposal(
       approval_id: proposal.approvalId,
     });
     result.deploy = deployRes;
-    if (deployRes.ok) {
-      const reg = loadRegistry(deps.registryPath);
-      const existing = reg.apps[app];
-      if (existing) {
-        reg.apps[app] = {
-          ...existing,
-          commit_sha: sha,
-          status: "running",
-        };
-      } else {
-        const repoName = app.startsWith("sunday-app-") ? app : `sunday-app-${app}`;
-        const org = deps.githubOrg?.trim() || "org";
-        reg.apps[app] = {
-          name: app,
-          title: String(proposal.payload.title ?? app),
-          repo_url: `https://github.com/${org}/${repoName}`,
-          visibility: proposal.payload.visibility === "private" ? "private" : "public",
-          commit_sha: sha,
-          route: `/apps/${app}/`,
-          status: "running",
-          resources: {
-            memory_mb: Number(proposal.payload.memory_mb ?? 256),
-            cpus: Number(proposal.payload.cpus ?? 0.5),
-          },
-          llm: {
-            enabled: Boolean(proposal.payload.llm_enabled),
-            allowed_models: Array.isArray(proposal.payload.allowed_models)
-              ? (proposal.payload.allowed_models as string[])
-              : [],
-            max_rpm: Number(proposal.payload.max_rpm ?? 0),
-            daily_budget_usd: Number(proposal.payload.daily_budget_usd ?? 0),
-          },
-        };
-      }
-      saveRegistry(deps.registryPath, reg);
+    if (!deployRes.ok) {
+      const detail = deployRes.logs ? `: ${deployRes.logs.slice(-400)}` : "";
+      throw new Error(`deploy_failed (${deployRes.error ?? "unknown"})${detail}`);
     }
+    const reg = loadRegistry(deps.registryPath);
+    const existing = reg.apps[app];
+    if (existing) {
+      reg.apps[app] = {
+        ...existing,
+        commit_sha: sha,
+        status: "running",
+      };
+    } else {
+      const repoName = app.startsWith("sunday-app-") ? app : `sunday-app-${app}`;
+      const org = deps.githubOrg?.trim() || "org";
+      reg.apps[app] = {
+        name: app,
+        title: String(proposal.payload.title ?? app),
+        repo_url: `https://github.com/${org}/${repoName}`,
+        visibility: proposal.payload.visibility === "private" ? "private" : "public",
+        commit_sha: sha,
+        route: `/apps/${app}/`,
+        status: "running",
+        resources: {
+          memory_mb: Number(proposal.payload.memory_mb ?? 256),
+          cpus: Number(proposal.payload.cpus ?? 0.5),
+        },
+        llm: {
+          enabled: Boolean(proposal.payload.llm_enabled),
+          allowed_models: Array.isArray(proposal.payload.allowed_models)
+            ? (proposal.payload.allowed_models as string[])
+            : [],
+          max_rpm: Number(proposal.payload.max_rpm ?? 0),
+          daily_budget_usd: Number(proposal.payload.daily_budget_usd ?? 0),
+        },
+      };
+    }
+    saveRegistry(deps.registryPath, reg);
   } else if (proposal.actionType === "open_pr") {
     const head = String(proposal.payload.head ?? "");
     const owner =
@@ -703,7 +707,7 @@ const TOOL_SCHEMAS = [
     type: "function",
     function: {
       name: "propose_action",
-      description: "Queue a SHA-256 bound approval card for create_app_repo (creates sha256 repo with auto_init README on main), create_and_deploy_app, deploy_app, or open_pr. For new sub-apps: propose create_app_repo first, then git_clone_repo into apps/<name>, branch feat/* off main, commit/push, and open_pr.",
+      description: "Queue a SHA-256 bound approval card for create_app_repo (creates sha256 repo with auto_init README on main), create_and_deploy_app (ALSO creates the GitHub repo — use ONLY if repo is NOT published yet), deploy_app (use once repo already exists), or open_pr. For new sub-apps: propose create_app_repo first, then git_clone_repo into apps/<name>, branch feat/* off main, commit/push, open_pr, and deploy_app.",
       parameters: {
         type: "object",
         properties: {

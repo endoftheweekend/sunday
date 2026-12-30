@@ -264,7 +264,13 @@ func (d *Deployer) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if os.Geteuid() == 0 {
-		_ = os.Chown(storageDir, 10001, 10001)
+		if err := os.Chown(storageDir, 10001, 10001); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{
+				"ok":    false,
+				"error": "storage_chown_failed: " + err.Error(),
+			})
+			return
+		}
 	}
 
 	_ = d.docker.StopContainer(ctx, containerName, 15)

@@ -817,6 +817,26 @@ test("proposal validation, payload_sha256 binding, create_app_repo, githubOrg fa
     });
     await executeApprovedProposal({ ...deps, sentinel: prSentinel }, prProp);
     assert.equal(prOwner, "myorg");
+
+    // 8. deploy_app throws when deployer returns ok: false (never silently marks executed)
+    const failDeployer = {
+      async deploy() {
+        return { ok: false, error: "healthz_failed", logs: "ERR_SQLITE_ERROR" };
+      },
+    } as unknown as DeployerClient;
+    const failProp = createApprovalRecord(db, "s1", "t1", {
+      actionType: "deploy_app",
+      target: "notes",
+      summary: "Fail deploy",
+      diffText: "fail",
+      payload: { app: "notes", commit_sha: "abcdef1" },
+    });
+    await assert.rejects(
+      () => executeApprovedProposal({ ...deps, deployer: failDeployer }, failProp),
+      /deploy_failed \(healthz_failed\): ERR_SQLITE_ERROR/,
+    );
+    const failRow = db.prepare("SELECT status FROM approvals WHERE id = ?").get(failProp.approvalId) as { status: string };
+    assert.equal(failRow.status, "pending");
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
