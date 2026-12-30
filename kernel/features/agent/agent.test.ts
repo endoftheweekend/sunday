@@ -30,6 +30,7 @@ import {
   gitMergeSafe,
   gitPushBranchViaSentinel,
   gitRmSafe,
+  gitShow,
   gitSyncMainSafe,
   listSandboxFiles,
   readSandboxFile,
@@ -1006,6 +1007,63 @@ test("friction fixes: assembleContext approval_outcome/pinning/compaction, dedup
     await assert.rejects(() => gitSyncMainSafe(sbCfg, "staging", "chronos"), PolicyError);
     fs.writeFileSync(path.join(repoDir, "a.txt"), "dirty\n");
     await assert.rejects(() => gitSyncMainSafe(sbCfg, "app", "chronos"), /working_tree_dirty/);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("searchHistoryFts handles punctuation/identifiers, target_not_unique reports lines, gitLog(stat) & gitShow work", async () => {
+  const db = openDatabase(":memory:");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-search-"));
+  try {
+    db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Search')").run();
+    const ins = db.prepare(
+      "INSERT INTO messages (id, session_id, seq, role, content, tool_name) VALUES (?, 's1', ?, ?, ?, ?)",
+    );
+    ins.run("m1", 1, "tool", "Edited docs/metrics-dashboard.md for reconcileRegistryStatus", "edit_workspace_file");
+
+    const byPath = searchHistoryFts(db, "s1", "docs/metrics-dashboard.md");
+    assert.equal(byPath.length, 1);
+    assert.equal(byPath[0]?.seq, 1);
+    assert.equal(byPath[0]?.tool_name, "edit_workspace_file");
+
+    const byIdent = searchHistoryFts(db, "s1", "reconcileRegistryStatus");
+    assert.equal(byIdent.length, 1);
+
+    const dupFile = path.join(tmpDir, "dup.ts");
+    fs.writeFileSync(dupFile, "const a = 1;\nconst x = 1;\nconst a = 1;\n");
+    assert.throws(
+      () => editSandboxFile(tmpDir, "app", "dup.ts", "const a = 1;", "const a = 2;"),
+      /target_not_unique: matched 2 times \(lines 1, 3\)/,
+    );
+
+    fs.mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+    assert.throws(
+      () => readSandboxFile(tmpDir, ".git/HEAD"),
+      /git_log\(ref: 'HEAD'\).*git_show/,
+    );
+    fs.rmSync(path.join(tmpDir, ".git"), { recursive: true, force: true });
+
+    execFileSync("git", ["init", "-b", "main"], { cwd: tmpDir });
+    execFileSync("git", ["config", "user.name", "t"], { cwd: tmpDir });
+    execFileSync("git", ["config", "user.email", "t@localhost"], { cwd: tmpDir });
+    execFileSync("git", ["add", "dup.ts"], { cwd: tmpDir });
+    execFileSync("git", ["commit", "-m", "add dup"], { cwd: tmpDir });
+    const sbCfg = {
+      appsWorkspaceDir: tmpDir,
+      stagingDir: tmpDir,
+      templatesDir: tmpDir,
+      sentinelUrl: "http://127.0.0.1:9",
+      sentinelToken: "tok",
+    };
+    const statLog = await gitLog(sbCfg, "staging", 5, undefined, undefined, true);
+    assert.match(statLog, /dup\.ts/);
+    const shown = await gitShow(sbCfg, "staging", "HEAD", undefined, true);
+    assert.match(shown, /add dup/);
+    assert.match(shown, /dup\.ts/);
+    await assert.rejects(() => gitShow(sbCfg, "staging", "--all"), PolicyError);
+    await assert.rejects(() => gitShow(sbCfg, "staging", "main..HEAD"), PolicyError);
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
