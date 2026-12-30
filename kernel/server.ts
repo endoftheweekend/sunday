@@ -166,6 +166,14 @@ export function groupMessagesWithTools(
   const messages: Array<ChatMessageRow & { tools?: ToolCallItem[] }> = [];
   let pendingTools: ToolCallItem[] = [];
   for (const r of rows) {
+    if (r.role === "tool" && r.tool_name === "approval_outcome") {
+      if (pendingTools.length > 0) {
+        messages.push({ seq: r.seq - 0.5, role: "assistant", content: "", tools: pendingTools });
+        pendingTools = [];
+      }
+      messages.push({ seq: r.seq, role: "assistant", content: r.content });
+      continue;
+    }
     if (r.role === "tool") {
       pendingTools.push(parseToolRow(r.tool_name ?? null, r.content));
       continue;
@@ -679,27 +687,38 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           const seqRow = db
             .prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM messages WHERE session_id = ?")
             .get(row.session_id) as { next_seq: number };
-          db.prepare("INSERT INTO messages (id, session_id, seq, role, content) VALUES (?, ?, ?, 'assistant', ?)")
+          db.prepare("INSERT INTO messages (id, session_id, seq, role, content, tool_name) VALUES (?, ?, ?, 'tool', ?, 'approval_outcome')")
             .run(crypto.randomUUID(), row.session_id, Number(seqRow.next_seq), safe);
           return safe;
         };
         const formatApprovalResult = (out: Record<string, unknown>): string => {
-          if (!approved) return `Rejected \`${proposal.actionType}\` on \`${proposal.target}\`.`;
+          if (!approved) return `Rejected \`${proposal.actionType}\` on \`${proposal.target}\` (approval_id=${proposal.approvalId}).`;
+          let parsedOut: Record<string, unknown> = out;
+          if (typeof out.assistantText === "string" && out.assistantText.trim()) {
+            try {
+              parsedOut = JSON.parse(out.assistantText) as Record<string, unknown>;
+            } catch {}
+          }
           if (proposal.actionType === "open_pr") {
-            let parsedOut: Record<string, unknown> = out;
-            if (typeof out.assistantText === "string" && out.assistantText.trim()) {
-              try {
-                parsedOut = JSON.parse(out.assistantText) as Record<string, unknown>;
-              } catch {}
-            }
             const pr = (parsedOut.pr && typeof parsedOut.pr === "object" ? parsedOut.pr : {}) as Record<string, unknown>;
             const prUrl = typeof pr.html_url === "string" ? pr.html_url : "";
             const prNum = typeof pr.number === "number" ? ` (#${pr.number})` : "";
             return prUrl
-              ? `✓ Created PR${prNum} on \`${proposal.target}\`: ${prUrl}`
-              : `✓ Executed \`open_pr\` on \`${proposal.target}\`${prNum}.`;
+              ? `✓ Created PR${prNum} on \`${proposal.target}\`: ${prUrl} (approval_id=${proposal.approvalId})`
+              : `✓ Executed \`open_pr\` on \`${proposal.target}\`${prNum} (approval_id=${proposal.approvalId}).`;
           }
-          return `✓ Approved and executed \`${proposal.actionType}\` on \`${proposal.target}\`.`;
+          if (proposal.actionType === "create_app_repo") {
+            const repoUrl = typeof parsedOut.repo_url === "string" ? `: ${parsedOut.repo_url}` : "";
+            return `✓ Approved and executed \`create_app_repo\` on \`${proposal.target}\`${repoUrl} (approval_id=${proposal.approvalId}).`;
+          }
+          if (proposal.actionType === "create_and_deploy_app" || proposal.actionType === "deploy_app") {
+            const app = String(proposal.payload.app ?? proposal.target);
+            const sha = String(proposal.payload.commit_sha ?? "");
+            const deploy = (parsedOut.deploy && typeof parsedOut.deploy === "object" ? parsedOut.deploy : {}) as Record<string, unknown>;
+            const route = typeof deploy.route === "string" ? deploy.route : `/apps/${app}/`;
+            return `✓ Approved and executed \`${proposal.actionType}\` on \`${proposal.target}\`: commit_sha=${sha}, route=${route}, status=running (approval_id=${proposal.approvalId}).`;
+          }
+          return `✓ Approved and executed \`${proposal.actionType}\` on \`${proposal.target}\` (approval_id=${proposal.approvalId}).`;
         };
         try {
           const out = await resumeApprovalGraph(approvalGraph, `${row.session_id}:${row.id}`, proposal, approved);
@@ -760,7 +779,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         } catch (err) {
           db.prepare("UPDATE approvals SET status = 'pending' WHERE id = ? AND status = 'executing'").run(approvalId);
           const errMsg = err instanceof Error ? err.message : String(err);
-          const message = appendApprovalMessage(`✗ Approval failed for \`${proposal.actionType}\` on \`${proposal.target}\`: ${errMsg}`);
+          const message = appendApprovalMessage(`✗ Approval failed for \`${proposal.actionType}\` on \`${proposal.target}\` (approval_id=${proposal.approvalId}): ${errMsg}`);
           return sendJson(res, err instanceof PolicyError ? err.statusCode : 500, { error: errMsg, message });
         }
       }
