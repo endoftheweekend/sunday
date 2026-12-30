@@ -1,0 +1,19 @@
+VM ?= sunday-vm
+REPO_DIR ?= /srv/sunday/repo
+AUTH_USER ?= owner
+SECRETS_DIR ?= /etc/sunday/secrets
+
+.PHONY: auth-reset-vm auth-reset-cloud auth-admin-totp-vm auth-admin-totp-cloud
+
+## Owner Password & TOTP
+auth-reset-vm: ## Reset/initialize owner password and TOTP in local sunday-vm (override AUTH_USER=...)
+	docker exec -it $(VM) $(REPO_DIR)/scripts/sunday-ctl reset-auth $(AUTH_USER)
+
+auth-reset-cloud: ## Reset/initialize owner password and TOTP on cloud host (override AUTH_USER=...)
+	$(REPO_DIR)/scripts/sunday-ctl reset-auth $(AUTH_USER)
+
+auth-admin-totp-vm: ## Print /admin/secrets Base32 TOTP secret from local sunday-vm
+	docker exec $(VM) cat $(SECRETS_DIR)/sentinel/admin_totp_secret
+
+auth-admin-totp-cloud: ## Print /admin/secrets Base32 TOTP secret on cloud host
+	cat $(SECRETS_DIR)/sentinel/admin_totp_secret
