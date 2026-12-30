@@ -1031,6 +1031,11 @@ test("searchHistoryFts handles punctuation/identifiers, target_not_unique report
     const byIdent = searchHistoryFts(db, "s1", "reconcileRegistryStatus");
     assert.equal(byIdent.length, 1);
 
+    // Partial substring falls back to LIKE when FTS5 token match returns empty
+    const bySubstring = searchHistoryFts(db, "s1", "ashboard.md");
+    assert.equal(bySubstring.length, 1);
+    assert.equal(bySubstring[0]?.seq, 1);
+
     const dupFile = path.join(tmpDir, "dup.ts");
     fs.writeFileSync(dupFile, "const a = 1;\nconst x = 1;\nconst a = 1;\n");
     assert.throws(

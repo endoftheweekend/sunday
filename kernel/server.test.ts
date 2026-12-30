@@ -1,3 +1,4 @@
+import http from "node:http";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -155,4 +156,110 @@ test("deriveSessionTitle and groupMessagesWithTools handle markdown and tool run
   assert.equal(grouped.messages[2]?.role, "assistant");
   assert.equal(grouped.messages[2]?.content, "✓ Approved and executed `deploy_app` on `chronos`.");
   assert.equal(grouped.trailingTools.length, 0);
+});
+
+test("app stop/restart updates registry status and GET / reconciles live deployer state", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-app-state-"));
+  const regPath = path.join(tmp, "registry.json");
+  fs.writeFileSync(
+    regPath,
+    JSON.stringify({
+      apps: {
+        demo: {
+          name: "demo",
+          title: "Demo App",
+          repo_url: "https://github.com/org/sunday-app-demo",
+          visibility: "public",
+          commit_sha: "abc1234",
+          route: "/apps/demo/",
+          status: "running",
+          resources: { memory_mb: 256, cpus: 0.5 },
+          llm: { enabled: false, allowed_models: [], max_rpm: 0, daily_budget_usd: 0 },
+        },
+      },
+    }),
+  );
+
+  let liveState = "running";
+  const fakeDeployer = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.method === "POST" && req.url === "/v1/apps/demo/stop") {
+      liveState = "exited";
+      res.end(JSON.stringify({ ok: true, status: "stopped" }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/apps/demo/restart") {
+      liveState = "running";
+      res.end(JSON.stringify({ ok: true, status: "running" }));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/v1/stats") {
+      res.end(JSON.stringify({ containers: [{ app: "demo", container: "sunday-app-demo", state: liveState, status: liveState, cpu_percent: 0, memory_mb: 10, memory_limit_mb: 256, pids: 1 }] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ ok: false }));
+  });
+  await new Promise<void>((resolve) => fakeDeployer.listen(0, "127.0.0.1", resolve));
+  const depAddr = fakeDeployer.address();
+  assert(depAddr && typeof depAddr === "object");
+
+  const app = createKernelApp({
+    port: 0,
+    dbPath: path.join(tmp, "kernel.sqlite"),
+    uploadsDir: path.join(tmp, "uploads"),
+    registryPath: regPath,
+    docsDir: path.join(tmp, "docs"),
+    appsWorkspaceDir: path.join(tmp, "apps"),
+    stagingDir: path.join(tmp, "staging"),
+    sentinelUrl: "http://127.0.0.1:9",
+    sentinelToken: "tok",
+    deployerUrl: `http://127.0.0.1:${depAddr.port}`,
+    deployerToken: "tok",
+    jwtSecret: "test-jwt-secret-value-at-least-32-chars-long",
+    githubOrg: "org",
+    hostProcDir: "/proc",
+    hostRootDir: "/",
+    staticDir: path.resolve("ui/static"),
+    secureCookies: false,
+  });
+  await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
+  const addr = app.server.address();
+  assert(addr && typeof addr === "object");
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  const totpSecret = generateTotpSecret();
+  app.auth.upsertUser("owner", "strong-password-123", totpSecret);
+
+  try {
+    const loginRes = await fetch(`${base}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "owner", password: "strong-password-123", totp: computeTotpCode(totpSecret) }),
+    });
+    const cookie = loginRes.headers.get("set-cookie")?.split(";")[0] ?? "";
+
+    // 1. Stop updates registry.json to stopped
+    const stopRes = await fetch(`${base}/api/apps/demo/stop`, { method: "POST", headers: { cookie }, redirect: "manual" });
+    assert.equal(stopRes.status, 303);
+    const afterStop = JSON.parse(fs.readFileSync(regPath, "utf8")) as { apps: Record<string, { status: string }> };
+    assert.equal(afterStop.apps.demo?.status, "stopped");
+
+    // 2. Restart updates registry.json back to running
+    const restartRes = await fetch(`${base}/api/apps/demo/restart`, { method: "POST", headers: { cookie }, redirect: "manual" });
+    assert.equal(restartRes.status, 303);
+    const afterRestart = JSON.parse(fs.readFileSync(regPath, "utf8")) as { apps: Record<string, { status: string }> };
+    assert.equal(afterRestart.apps.demo?.status, "running");
+
+    // 3. GET / reconciles exited container state even when registry.json says running
+    liveState = "exited";
+    const homeRes = await fetch(`${base}/`, { headers: { cookie } });
+    assert.equal(homeRes.status, 200);
+    const homeHtml = await homeRes.text();
+    assert.match(homeHtml, /stopped/);
+  } finally {
+    await app.close();
+    await new Promise<void>((resolve) => fakeDeployer.close(() => resolve()));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
