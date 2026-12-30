@@ -426,10 +426,11 @@ func (s *Sentinel) handleCreateAppRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{
-		"name":        req.Name,
-		"description": req.Description,
-		"private":     private,
-		"auto_init":   false,
+		"name":           req.Name,
+		"description":    req.Description,
+		"private":        private,
+		"hash_algorithm": "sha256",
+		"auto_init":      true,
 	})
 	upURL := s.cfg.GitHubAPIBaseURL + "/orgs/" + url.PathEscape(s.cfg.GitHubOrg) + "/repos"
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upURL, bytes.NewReader(payload))

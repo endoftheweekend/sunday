@@ -18,7 +18,7 @@ import (
 
 var (
 	appSlugRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
-	commitSHARe  = regexp.MustCompile(`^[a-fA-F0-9]{7,40}$`)
+	commitSHARe  = regexp.MustCompile(`^[a-fA-F0-9]{7,64}$`)
 	reservedApps = map[string]bool{
 		"nginx": true, "sentinel": true, "deployer": true, "kernel": true,
 		"sunday-nginx": true, "sunday-sentinel": true, "sunday-deployer": true, "sunday-kernel": true,
@@ -209,7 +209,7 @@ func (d *Deployer) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
 		return
 	}
-	if !commitSHARe.MatchString(req.CommitSHA) {
+	if !commitSHARe.MatchString(req.CommitSHA) || strings.Trim(req.CommitSHA, "0") == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_commit_sha"})
 		return
 	}
@@ -258,9 +258,13 @@ func (d *Deployer) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := os.MkdirAll(filepath.Join(d.cfg.DataRoot, app), 0o770); err != nil {
+	storageDir := filepath.Join(d.cfg.DataRoot, app)
+	if err := os.MkdirAll(storageDir, 0o770); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "storage_dir_failed"})
 		return
+	}
+	if os.Geteuid() == 0 {
+		_ = os.Chown(storageDir, 10001, 10001)
 	}
 
 	_ = d.docker.StopContainer(ctx, containerName, 15)

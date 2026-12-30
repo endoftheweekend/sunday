@@ -5,14 +5,17 @@ Purpose: Documents the Go deployer boundary replacing raw Docker socket access a
 `kernel` never mounts `/var/run/docker.sock` and never sends raw Docker `POST /containers/create` payloads (which can be abused via arbitrary host bind mounts). Instead, `kernel` calls `deployer` over `sunday-deploy-net` using an internal shared token (`/run/secrets/kernel_to_deployer_token`).
 
 ## `deployer` HTTP API (Go, Host-Managed)
-All endpoints validate `app` against `^[a-z0-9][a-z0-9-]{0,30}$` and operate exclusively on containers named `sunday-app-<app>` carrying label `managed-by=sunday-app`.
+All endpoints validate `app` against `^[a-z0-9][a-z0-9-]{0,30}$` (rejecting reserved names: `nginx`, `sentinel`, `deployer`, `kernel` and their `sunday-` prefixed forms) and operate exclusively on containers named `sunday-app-<app>` carrying label `managed-by=sunday-app`.
 
 - `POST /v1/apps/{app}/deploy` — Input: `{ commit_sha, workspace_rel_path, llm_enabled, llm_token?, approval_id }`.
-  1. Builds `sunday-app-<app>:<short-sha>` (`linux/arm64`) from `/srv/sunday/workspace/apps/<app>`.
-  2. Starts container with hardcoded flags: non-root UID, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `pids-limit`, CPU/RAM caps, Docker log driver (`max-size=100m`, `max-file=5` = 500 MB cap), network `sunday-apps-net`, bind mount `/srv/sunday/data/apps/<app>:/storage`, env `BASE_PATH=/apps/<app>` (plus `SUNDAY_LLM_BASE_URL` and `SUNDAY_APP_TOKEN` only if `llm_enabled=true`).
-  3. Polls `http://sunday-app-<app>:8080/healthz` until healthy or timeout.
-  4. On failure, restores the previous container/image and returns compact build/startup logs.
-  5. On success, prunes older `sunday-app-<app>:*` images so **at most 2 images** remain.
+  - `commit_sha` **must** match `^[a-fA-F0-9]{7,64}$` (supports both SHA-1 and `sha256` SHAs) and **must not** be all zeros (e.g. `0000000` returns `400 invalid_commit_sha`).
+  - `workspace_rel_path` defaults to `<app>` and must stay strictly inside `WorkspaceRoot` (no `..`, no absolute paths).
+  1. Builds `sunday-app-<app>:<short-sha>` (first 8 chars of `commit_sha`, `linux/arm64`) from `/srv/sunday/workspace/apps/<app>`.
+  2. Creates `/srv/sunday/data/apps/<app>` owned by `10001:10001` so the non-root container can write `/storage`.
+  3. Starts container with hardcoded flags: `User: 10001:10001`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `pids-limit`, CPU/RAM caps, Docker log driver (`max-size=100m`, `max-file=5` = 500 MB cap), network `sunday-apps-net`, bind mount `/srv/sunday/data/apps/<app>:/storage`, env `BASE_PATH=/apps/<app>` (plus `SUNDAY_LLM_BASE_URL` and `SUNDAY_APP_TOKEN` only if `llm_enabled=true`).
+  4. Polls `http://sunday-app-<app>:8080/healthz` until healthy or timeout.
+  5. On failure, restores the previous container/image and returns compact build/startup logs.
+  6. On success, prunes older `sunday-app-<app>:*` images so **at most 2 images** remain; `kernel` updates `commit_sha` and `status: "running"` in `/srv/sunday/apps/registry.json` (mounted as a directory owned by `10001:10001` for atomic tmp+rename writes).
 - `POST /v1/apps/{app}/stop` — Sends `SIGTERM` with graceful timeout (default 15s).
 - `POST /v1/apps/{app}/restart` — Graceful restart of labeled sub-app only.
 - `GET /v1/apps/{app}/logs?tail=200` — Bounded container logs.

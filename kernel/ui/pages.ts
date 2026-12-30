@@ -847,7 +847,11 @@ export function renderChatPage(opts: {
             this.decidingApprovalId = id;
             try {
               const path = approved ? "approve" : "reject";
-              const res = await fetch("/api/approvals/" + encodeURIComponent(id) + "/" + path, { method: "POST" });
+              const res = await fetch("/api/approvals/" + encodeURIComponent(id) + "/" + path, {
+                method: "POST",
+                headers: approved ? { "Content-Type": "application/json" } : undefined,
+                body: approved ? JSON.stringify({ max_tokens: this.maxTokens, step_limit: this.stepLimit }) : undefined,
+              });
               const data = await res.json().catch(() => ({}));
               if (res.ok || res.status === 404 || data.error === "approval_already_decided") {
                 this.approvals = this.approvals.filter((a) => a.id !== id);
@@ -856,7 +860,15 @@ export function renderChatPage(opts: {
                 this.messages.push({ seq: 0, role: "assistant", content: data.message });
                 this.scrollBottom();
               }
-              this.liveStatus = res.ok ? (approved ? "completed" : "Idle") : "error";
+              if (res.ok && data.turn_id) {
+                this.waitingForFirstToken = true;
+                this.streaming = true;
+                this.pausedAtCap = false;
+                this.errorBanner = "";
+                this.liveStatus = "Thinking…";
+              } else {
+                this.liveStatus = res.ok ? (approved ? "completed" : "Idle") : "error";
+              }
               if (!res.ok) this.errorBanner = "approval failed: " + (data.error || res.status);
             } finally {
               this.decidingApprovalId = "";

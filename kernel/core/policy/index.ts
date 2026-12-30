@@ -101,6 +101,34 @@ export function verifyDiffSha256(expectedHex: string, actualContent: string): vo
   }
 }
 
+export function canonicalizeJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeJson(item)).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeJson(obj[k])}`).join(",")}}`;
+}
+
+export function computePayloadSha256(payload: Record<string, unknown>): string {
+  return crypto.createHash("sha256").update(canonicalizeJson(payload), "utf8").digest("hex");
+}
+
+export function verifyPayloadSha256(expectedHex: string, payload: Record<string, unknown>): void {
+  if (!expectedHex) return;
+  const actualHex = computePayloadSha256(payload);
+  const a = Buffer.from(actualHex, "hex");
+  const b = Buffer.from(expectedHex, "hex");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw new PolicyError("payload_hash_mismatch", 409);
+  }
+}
+
 export function redactSecrets(input: string, extraSecrets: string[] = []): string {
   let out = input;
   for (const secret of extraSecrets) {

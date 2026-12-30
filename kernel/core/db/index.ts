@@ -189,6 +189,12 @@ const MIGRATIONS: Array<{ id: number; sql: string }> = [
       CREATE INDEX IF NOT EXISTS idx_secret_audit_events_ts ON secret_audit_events(ts);
     `,
   },
+  {
+    id: 4,
+    sql: `
+      ALTER TABLE approvals ADD COLUMN payload_sha256 TEXT NOT NULL DEFAULT '';
+    `,
+  },
 ];
 
 export function openDatabase(dbPath: string): KernelDB {

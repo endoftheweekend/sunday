@@ -27,6 +27,7 @@ const APP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const OWNER_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const FEAT_BRANCH_RE = /^feat\/[a-z0-9][a-z0-9._-]{0,60}$/;
 const APP_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,60}$/;
+const COMMIT_SHA_RE = /^[0-9a-f]{7,64}$/i;
 
 const MAX_READ_BYTES = 16_000;
 const MAX_READ_LINES = 250;
@@ -251,6 +252,35 @@ async function runGit(
   }
 }
 
+export async function gitInitAppRepo(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  appName?: string,
+  githubOrg?: string,
+): Promise<string> {
+  if (scope !== "app") throw new PolicyError("git_init_app_scope_only");
+  if (!appName) throw new PolicyError("app_name_required", 400);
+  const dir = resolveScopeRoot(cfg, "app", appName);
+  const objectFormat = process.env.GIT_OBJECT_FORMAT?.trim() || "sha256";
+  if (objectFormat !== "sha1" && objectFormat !== "sha256") {
+    throw new PolicyError("invalid_git_object_format", 400);
+  }
+  const initOut = await runGit(dir, ["init", "-b", "main", `--object-format=${objectFormat}`], cfg, false);
+  await runGit(dir, ["config", "user.name", "sunday-agent"], cfg, false);
+  await runGit(dir, ["config", "user.email", "sunday@localhost"], cfg, false);
+  const org = githubOrg?.trim();
+  if (org && OWNER_REPO_RE.test(org)) {
+    const repoName = appName.startsWith("sunday-app-") ? appName : `sunday-app-${appName}`;
+    const remoteUrl = `${cfg.sentinelUrl.replace(/\/+$/, "")}/v1/github/git/${encodeURIComponent(org)}/${encodeURIComponent(`${repoName}.git`)}`;
+    const remotes = await runGit(dir, ["remote"], cfg, false);
+    if (!remotes.split(/\r?\n/).includes("origin")) {
+      await runGit(dir, ["remote", "add", "origin", remoteUrl], cfg, false);
+    }
+    return `${initOut}\norigin -> ${remoteUrl}`;
+  }
+  return initOut;
+}
+
 export async function gitCloneViaSentinel(
   cfg: SandboxConfig,
   scope: SandboxScope,
@@ -425,6 +455,61 @@ export async function gitMergeSafe(
     await runGit(dir, ["merge", "--abort"], cfg, false).catch(() => {});
     throw err;
   }
+}
+
+export async function gitCherryPickSafe(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  commits: string[],
+  appName?: string,
+): Promise<string> {
+  if (scope === "templates") throw new PolicyError("templates_read_only");
+  if (!Array.isArray(commits) || commits.length === 0 || commits.length > 20) {
+    throw new PolicyError("invalid_cherry_pick_commits", 400);
+  }
+  const cleanCommits = commits.map((c) => String(c).trim());
+  for (const sha of cleanCommits) {
+    assertNoFlag(sha, "commit");
+    if (!COMMIT_SHA_RE.test(sha)) {
+      throw new PolicyError("invalid_commit_sha", 400);
+    }
+  }
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  const current = (await runGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"], cfg, false)).trim();
+  if (scope === "staging" && !FEAT_BRANCH_RE.test(current)) {
+    throw new PolicyError("staging_cherry_pick_requires_feat_branch");
+  }
+  if (current === "main" || current === "master") {
+    throw new PolicyError("direct_main_cherry_pick_blocked");
+  }
+  const preHead = (await runGit(dir, ["rev-parse", "HEAD"], cfg, false)).trim();
+  let out: string;
+  try {
+    out = await runGit(dir, ["cherry-pick", "--", ...cleanCommits], cfg, false);
+  } catch (err) {
+    await runGit(dir, ["cherry-pick", "--abort"], cfg, false).catch(() => {});
+    throw err;
+  }
+  const changed = await runGit(dir, ["diff", "--name-only", `${preHead}..HEAD`], cfg, false, false);
+  const files = changed
+    .split(/\r?\n/)
+    .map((f) => f.trim())
+    .filter(Boolean);
+  for (const file of files) {
+    if (isExcludedSecretFile(file)) {
+      await runGit(dir, ["reset", "--hard", preHead], cfg, false).catch(() => {});
+      throw new PolicyError(`secret_file_cherry_pick_blocked:${file}`);
+    }
+    if (scope === "staging") {
+      try {
+        assertMutableControlRepoPath(file);
+      } catch (err) {
+        await runGit(dir, ["reset", "--hard", preHead], cfg, false).catch(() => {});
+        throw err;
+      }
+    }
+  }
+  return out;
 }
 
 export async function gitPushBranchViaSentinel(

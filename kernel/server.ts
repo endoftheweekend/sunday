@@ -636,7 +636,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         const approvalId = decodeURIComponent(approvalMatch[1]!);
         const approved = approvalMatch[2] === "approve";
         const row = db
-          .prepare("SELECT id, session_id, turn_id, action_type, target, summary, diff_text, diff_sha256, payload_json, status FROM approvals WHERE id = ?")
+          .prepare("SELECT id, session_id, turn_id, action_type, target, summary, diff_text, diff_sha256, payload_sha256, payload_json, status FROM approvals WHERE id = ?")
           .get(approvalId) as {
             id: string;
             session_id: string;
@@ -646,6 +646,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
             summary: string;
             diff_text: string;
             diff_sha256: string;
+            payload_sha256: string;
             payload_json: string;
             status: string;
           } | undefined;
@@ -670,6 +671,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           summary: row.summary,
           diffText: row.diff_text,
           diffSha256: row.diff_sha256,
+          payloadSha256: row.payload_sha256,
           payload: JSON.parse(row.payload_json) as Record<string, unknown>,
         };
         const appendApprovalMessage = (text: string): string => {
@@ -702,7 +704,59 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         try {
           const out = await resumeApprovalGraph(approvalGraph, `${row.session_id}:${row.id}`, proposal, approved);
           const message = appendApprovalMessage(formatApprovalResult(out));
-          return sendJson(res, 200, { ok: true, result: out, message });
+          let resumedTurnId: string | undefined;
+          if (approved) {
+            let body: { max_tokens?: number; step_limit?: number } = {};
+            try {
+              const rawBody = (await readBody(req, 64 * 1024)).toString("utf8").trim();
+              if (rawBody) body = JSON.parse(rawBody) as { max_tokens?: number; step_limit?: number };
+            } catch { /* optional body */ }
+            const sessRow = db
+              .prepare("SELECT model FROM sessions WHERE id = ?")
+              .get(row.session_id) as { model: string } | undefined;
+            const turnRow = db
+              .prepare("SELECT model, step_limit FROM turns WHERE id = ?")
+              .get(row.turn_id) as { model: string; step_limit: number } | undefined;
+            const resumeModel = sessRow?.model || turnRow?.model || "openrouter/auto";
+            const rawEnvSteps = Number(process.env.CHAT_STEP_LIMIT ?? "10");
+            const envDefaultSteps = Number.isFinite(rawEnvSteps) && rawEnvSteps >= 0 ? Math.floor(rawEnvSteps) : 10;
+            const rawStepLimit = Number(body.step_limit);
+            const resumeStepLimit =
+              body.step_limit !== undefined && Number.isFinite(rawStepLimit) && rawStepLimit >= 0
+                ? Math.floor(rawStepLimit)
+                : Number.isFinite(turnRow?.step_limit) && Number(turnRow!.step_limit) >= 0
+                  ? Math.floor(Number(turnRow!.step_limit))
+                  : envDefaultSteps;
+            const rawMaxTokens = Number(body.max_tokens);
+            const resumeMaxTokens =
+              body.max_tokens !== undefined && Number.isFinite(rawMaxTokens) && rawMaxTokens >= 0
+                ? Math.floor(rawMaxTokens)
+                : undefined;
+            try {
+              resumedTurnId = turns.startTurn(
+                row.session_id,
+                resumeModel,
+                resumeStepLimit,
+                async ({ turnId: tid, signal, emit }) => {
+                  return runChatTurn(agentDeps, {
+                    sessionId: row.session_id,
+                    turnId: tid,
+                    model: resumeModel,
+                    stepLimit: resumeStepLimit,
+                    maxTokens: resumeMaxTokens,
+                    signal,
+                    emit,
+                  });
+                },
+              );
+            } catch { /* non-fatal if another turn raced in */ }
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            result: out,
+            message,
+            ...(resumedTurnId ? { turn_id: resumedTurnId, resumed: true } : {}),
+          });
         } catch (err) {
           db.prepare("UPDATE approvals SET status = 'pending' WHERE id = ? AND status = 'executing'").run(approvalId);
           const errMsg = err instanceof Error ? err.message : String(err);

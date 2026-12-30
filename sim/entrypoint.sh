@@ -39,6 +39,7 @@ sync_repo() {
   if [ ! -f "$SUNDAY_ROOT/apps/registry.json" ]; then
     echo '{"apps":{}}' > "$SUNDAY_ROOT/apps/registry.json"
   fi
+  chown -R 10001:10001 "$SUNDAY_ROOT/apps"
   mkdir -p \
     "$SUNDAY_ROOT/data/db" \
     "$SUNDAY_ROOT/data/uploads" \
@@ -118,6 +119,15 @@ enforce_secret_perms: true
 EOF
   fi
 
+  if [ ! -f "$REPO_DIR/.env" ] || ! grep -q '^GITHUB_ORG=' "$REPO_DIR/.env"; then
+    local gh_org="${SIM_GITHUB_ORG:-sunday-sim-org}"
+    if [ -f "$REPO_DIR/sentinel/routes.yaml" ] && [ -z "${SIM_GITHUB_ORG:-}" ]; then
+      gh_org="$(awk -F': *' '/^github_org:/ { print $2; exit }' "$REPO_DIR/sentinel/routes.yaml")"
+      gh_org="${gh_org:-sunday-sim-org}"
+    fi
+    printf 'GITHUB_ORG=%s\n' "$gh_org" >> "$REPO_DIR/.env"
+  fi
+
   if [ ! -f "$REPO_DIR/sentinel/secrets.yaml" ]; then
     if [ -f "$REPO_DIR/sentinel/secrets.yaml.example" ]; then
       cp "$REPO_DIR/sentinel/secrets.yaml.example" "$REPO_DIR/sentinel/secrets.yaml"
@@ -140,7 +150,7 @@ EOF
   if [ -f "$SUNDAY_ROOT/data/kernel.sqlite" ] && [ ! -f "$SUNDAY_ROOT/data/db/kernel.sqlite" ]; then
     mv "$SUNDAY_ROOT/data/kernel.sqlite" "$SUNDAY_ROOT/data/db/kernel.sqlite"
   fi
-  chown -R 10001:10001 "$SUNDAY_ROOT/data/db" "$SUNDAY_ROOT/data/uploads" "$SUNDAY_ROOT/apps/registry.json" "$SUNDAY_ROOT/workspace/apps" "$SUNDAY_ROOT/workspace/sunday-staging"
+  chown -R 10001:10001 "$SUNDAY_ROOT/data/db" "$SUNDAY_ROOT/data/uploads" "$SUNDAY_ROOT/apps" "$SUNDAY_ROOT/workspace/apps" "$SUNDAY_ROOT/workspace/sunday-staging"
   chown -R 65532:65532 "$SUNDAY_ROOT/data/sentinel-logs"
 }
 
