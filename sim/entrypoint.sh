@@ -29,7 +29,13 @@ sync_repo() {
     cp -a "$SUNDAY_ROOT/repo-image/." "$SUNDAY_ROOT/workspace/sunday-staging/"
     if [ ! -d "$SUNDAY_ROOT/workspace/sunday-staging/.git" ]; then
       git -C "$SUNDAY_ROOT/workspace/sunday-staging" init -b main --object-format="${SIM_GIT_OBJECT_FORMAT:-sha256}" >/dev/null 2>&1 || true
-      git -C "$SUNDAY_ROOT/workspace/sunday-staging" remote add origin "http://sentinel:8081/v1/github/git/${SIM_CONTROL_OWNER:-sunday-sim}/${SIM_CONTROL_REPO:-sunday}.git" >/dev/null 2>&1 || true
+      local ctrl_owner="${SIM_CONTROL_OWNER:-}"
+      local ctrl_repo="${SIM_CONTROL_REPO:-sunday}"
+      if [ -z "$ctrl_owner" ] && [ -f "$REPO_DIR/sentinel/routes.yaml" ]; then
+        ctrl_owner="$(awk -F': *' '/^control_repo_owner:/ { print $2; exit }' "$REPO_DIR/sentinel/routes.yaml")"
+      fi
+      ctrl_owner="${ctrl_owner:-sunday-sim}"
+      git -C "$SUNDAY_ROOT/workspace/sunday-staging" remote add origin "http://sentinel:8081/v1/github/git/${ctrl_owner}/${ctrl_repo}.git" >/dev/null 2>&1 || true
       git -C "$SUNDAY_ROOT/workspace/sunday-staging" config user.name "sunday-sim" >/dev/null 2>&1 || true
       git -C "$SUNDAY_ROOT/workspace/sunday-staging" config user.email "sunday@localhost" >/dev/null 2>&1 || true
       git -C "$SUNDAY_ROOT/workspace/sunday-staging" add . >/dev/null 2>&1 || true

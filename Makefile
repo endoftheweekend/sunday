@@ -5,6 +5,7 @@ SIM_COMPOSE := sim/docker-compose.sim.yml
 CLOUD_COMPOSE := docker-compose.yml
 SUNDAY_ROOT ?= /srv/sunday
 GITHUB_ORG ?=
+ORG ?=
 SHA ?=
 NVM_NODE_BIN := $(HOME)/.nvm/versions/node/v24.15.0/bin
 NODE_ENV_PATH := $(if $(wildcard $(NVM_NODE_BIN)/node),$(NVM_NODE_BIN):$$PATH,$$PATH)
@@ -13,9 +14,9 @@ include Makefile.auth
 
 .PHONY: help test test-kernel test-sentinel test-deployer \
 	vm-up vm-down vm-fresh \
-	vm-sync-docs vm-sync-kernel vm-sync-sentinel vm-sync-deployer vm-sync-compose \
+	vm-sync-docs vm-sync-staging-docs vm-sync-kernel vm-sync-sentinel vm-sync-deployer vm-sync-compose \
 	vm-deploy-kernel vm-deploy-sentinel vm-deploy-deployer vm-deploy-all \
-	vm-ps vm-logs \
+	vm-set-github-org vm-ps vm-logs \
 	cloud-init-dirs cloud-env cloud-up cloud-ps cloud-upgrade cloud-rollback cloud-backup
 
 help: ## Show available targets
@@ -46,18 +47,25 @@ vm-fresh: ## Wipe sunday-vm volumes and create a totally fresh local VM setup
 	docker compose -f $(SIM_COMPOSE) down -v --remove-orphans
 	docker compose -f $(SIM_COMPOSE) up -d --build
 
-vm-sync-docs: ## Sync docs/*.md to repo/docs and sunday-staging/docs in sunday-vm
-	COPYFILE_DISABLE=1 tar -cf - docs | docker exec -i $(VM) tar -xf - -C $(REPO_DIR)
-	COPYFILE_DISABLE=1 tar -cf - -C docs . | docker exec -i $(VM) tar -xf - -C $(STAGING_DOCS)
+vm-sync-docs: ## Sync docs/*.md to repo/docs in sunday-vm (without dirtying sunday-staging)
+	COPYFILE_DISABLE=1 tar -cf - docs | docker exec -i $(VM) tar --no-same-owner -xf - -C $(REPO_DIR)
+
+vm-sync-staging-docs: ## Sync docs/*.md into sunday-staging/docs with 10001:10001 ownership
+	COPYFILE_DISABLE=1 tar -cf - -C docs . | docker exec -i $(VM) tar --no-same-owner -xf - -C $(STAGING_DOCS)
+	docker exec $(VM) chown -R 10001:10001 $(STAGING_DOCS)
 
 vm-sync-kernel: ## Sync kernel source (excluding node_modules/dist) to sunday-vm
-	COPYFILE_DISABLE=1 tar --exclude=node_modules --exclude=dist -cf - kernel | docker exec -i $(VM) tar -xf - -C $(REPO_DIR)
+	COPYFILE_DISABLE=1 tar --exclude=node_modules --exclude=dist -cf - kernel | docker exec -i $(VM) tar --no-same-owner -xf - -C $(REPO_DIR)
 
 vm-sync-sentinel: ## Sync sentinel source to sunday-vm
-	COPYFILE_DISABLE=1 tar -cf - sentinel | docker exec -i $(VM) tar -xf - -C $(REPO_DIR)
+	COPYFILE_DISABLE=1 tar -cf - sentinel | docker exec -i $(VM) tar --no-same-owner -xf - -C $(REPO_DIR)
 
 vm-sync-deployer: ## Sync deployer source to sunday-vm
-	COPYFILE_DISABLE=1 tar -cf - deployer | docker exec -i $(VM) tar -xf - -C $(REPO_DIR)
+	COPYFILE_DISABLE=1 tar -cf - deployer | docker exec -i $(VM) tar --no-same-owner -xf - -C $(REPO_DIR)
+
+vm-set-github-org: ## Sync github_org, control_repo_owner, .env GITHUB_ORG, and staging origin in sunday-vm (ORG=<org>)
+	@test -n "$(ORG)" || (echo "Error: set ORG=<your-github-org>" && exit 1)
+	docker exec $(VM) sh -c 'sed -i "s/^github_org:.*/github_org: $(ORG)/; s/^control_repo_owner:.*/control_repo_owner: $(ORG)/" $(REPO_DIR)/sentinel/routes.yaml && echo "GITHUB_ORG=$(ORG)" > $(REPO_DIR)/.env && git -c safe.directory=/srv/sunday/workspace/sunday-staging -C /srv/sunday/workspace/sunday-staging remote set-url origin "http://sentinel:8081/v1/github/git/$(ORG)/sunday.git" && cd $(REPO_DIR) && docker compose up -d --no-build kernel && docker restart sunday-sentinel'
 
 vm-sync-compose: ## Sync docker-compose.yml and sim/entrypoint.sh to sunday-vm
 	docker cp docker-compose.yml $(VM):$(REPO_DIR)/docker-compose.yml
