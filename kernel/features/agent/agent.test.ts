@@ -30,6 +30,7 @@ import {
   gitMergeSafe,
   gitPushBranchViaSentinel,
   gitRmSafe,
+  gitSyncMainSafe,
   listSandboxFiles,
   readSandboxFile,
   searchSandboxCode,
@@ -817,6 +818,194 @@ test("proposal validation, payload_sha256 binding, create_app_repo, githubOrg fa
     });
     await executeApprovedProposal({ ...deps, sentinel: prSentinel }, prProp);
     assert.equal(prOwner, "myorg");
+
+    // 8. deploy_app throws when deployer returns ok: false (never silently marks executed)
+    const failDeployer = {
+      async deploy() {
+        return { ok: false, error: "healthz_failed", logs: "ERR_SQLITE_ERROR" };
+      },
+    } as unknown as DeployerClient;
+    const failProp = createApprovalRecord(db, "s1", "t1", {
+      actionType: "deploy_app",
+      target: "notes",
+      summary: "Fail deploy",
+      diffText: "fail",
+      payload: { app: "notes", commit_sha: "abcdef1" },
+    });
+    await assert.rejects(
+      () => executeApprovedProposal({ ...deps, deployer: failDeployer }, failProp),
+      /deploy_failed \(healthz_failed\): ERR_SQLITE_ERROR/,
+    );
+    const failRow = db.prepare("SELECT status FROM approvals WHERE id = ?").get(failProp.approvalId) as { status: string };
+    assert.equal(failRow.status, "pending");
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("friction fixes: assembleContext approval_outcome/pinning/compaction, dedupe, gitLog ref, gitSyncMainSafe, list_apps, get_app_logs", async () => {
+  const db = openDatabase(":memory:");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-friction-"));
+  const regPath = path.join(tmpDir, "registry.json");
+  const appsDir = path.join(tmpDir, "apps");
+  fs.mkdirSync(appsDir, { recursive: true });
+  fs.writeFileSync(
+    regPath,
+    JSON.stringify({
+      apps: {
+        chronos: {
+          name: "chronos",
+          title: "Chronos",
+          repo_url: "https://github.com/myorg/sunday-app-chronos",
+          visibility: "public",
+          commit_sha: "2d519ba",
+          route: "/apps/chronos/",
+          status: "running",
+          resources: { memory_mb: 256, cpus: 0.5 },
+          llm: { enabled: false, allowed_models: [], max_rpm: 0, daily_budget_usd: 0 },
+        },
+      },
+    }),
+  );
+
+  try {
+    db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Friction')").run();
+    db.prepare("INSERT INTO turns (id, session_id, status, model) VALUES ('t1', 's1', 'running', 'm:free')").run();
+
+    // 1. assembleContext pins first user goal, recent approvals, live apps, compacts old tools, emits approval_outcome as user
+    const insMsg = db.prepare(
+      "INSERT INTO messages (id, session_id, seq, role, content, tool_name) VALUES (?, 's1', ?, ?, ?, ?)",
+    );
+    insMsg.run("m1", 1, "user", "Build chronos sub-app", null);
+    for (let s = 2; s <= 15; s++) {
+      insMsg.run(`m${s}`, s, "tool", "x".repeat(900), "read_file");
+    }
+    insMsg.run("m16", 16, "tool", "✓ Approved and executed `deploy_app` on `chronos`.", "approval_outcome");
+    createApprovalRecord(db, "s1", "t1", {
+      actionType: "deploy_app",
+      target: "chronos",
+      summary: "Deploy chronos",
+      diffText: "deploy",
+      payload: { app: "chronos", commit_sha: "2d519ba" },
+    });
+
+    const ctx = assembleContext(db, "s1", 14, regPath);
+    assert.equal(ctx.some((m) => m.role === "system" && m.content.includes("Recent approvals")), true);
+    assert.equal(ctx.some((m) => m.role === "system" && m.content.includes("Live runtime apps: chronos@2d519ba")), true);
+    assert.equal(ctx.some((m) => m.role === "system" && m.content.includes("Original user goal (seq 1)")), true);
+    assert.equal(ctx.some((m) => m.content.includes("truncated older tool output")), true);
+    const lastMsg = ctx[ctx.length - 1]!;
+    assert.equal(lastMsg.role, "user");
+    assert.match(lastMsg.content, /\[Platform approval outcome — AUTHORITATIVE\]/);
+
+    // 2. Duplicate pending propose_action is rejected/deduplicated
+    let step = 0;
+    const dupPropSentinel = {
+      async chatCompletions() {
+        step++;
+        if (step === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"d1","function":{"name":"propose_action","arguments":"{\\"action_type\\":\\"deploy_app\\",\\"target\\":\\"chronos\\",\\"summary\\":\\"Deploy chronos\\",\\"diff_text\\":\\"deploy\\",\\"payload\\":{\\"app\\":\\"chronos\\",\\"commit_sha\\":\\"2d519ba\\"}}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"waiting"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    const depLogsSentinel = {
+      async logs() {
+        return { ok: true, logs: "started ok token=sk-or-v1-supersecretkeyvalue1234567890" };
+      },
+    } as unknown as DeployerClient;
+    const deps = {
+      db,
+      sentinel: dupPropSentinel,
+      deployer: depLogsSentinel,
+      docsDir: tmpDir,
+      appsWorkspaceDir: appsDir,
+      stagingDir: tmpDir,
+      registryPath: regPath,
+      githubOrg: "myorg",
+    };
+    const dupEvents: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const status = await runChatTurn(deps, {
+      sessionId: "s1",
+      turnId: "t1",
+      model: "m:free",
+      stepLimit: 3,
+      signal: new AbortController().signal,
+      emit: (type, payload) => dupEvents.push({ type, payload }),
+    });
+    assert.equal(status, "completed");
+    assert.equal(dupEvents.some((e) => e.type === "tool_result" && e.payload.name === "propose_action" && e.payload.cached === true), true);
+    const pendingCount = db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE status = 'pending'").get() as { n: number };
+    assert.equal(Number(pendingCount.n), 1);
+
+    // 3. list_apps includes live_runtime_registry source & read_file staging registry adds static note
+    fs.mkdirSync(path.join(tmpDir, "apps"), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, "apps/registry.json"), '{"apps":{}}');
+    let toolStep = 0;
+    const infoSentinel = {
+      async chatCompletions() {
+        toolStep++;
+        if (toolStep === 1) {
+          return new Response(
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"i1","function":{"name":"list_apps","arguments":"{}"}},{"index":1,"id":"i2","function":{"name":"read_file","arguments":"{\\"scope\\":\\"staging\\",\\"path\\":\\"apps/registry.json\\"}"}},{"index":2,"id":"i3","function":{"name":"get_app_logs","arguments":"{\\"app_name\\":\\"chronos\\",\\"tail\\":20}"}}]}}]}\n\ndata: [DONE]\n\n`,
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        return new Response(
+          `data: {"choices":[{"delta":{"content":"checked"}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    } as unknown as SentinelClient;
+    await runChatTurn(
+      { ...deps, sentinel: infoSentinel },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 3,
+        signal: new AbortController().signal,
+        emit: () => {},
+      },
+    );
+    const listRow = db.prepare("SELECT content FROM messages WHERE tool_name = 'list_apps' ORDER BY seq DESC LIMIT 1").get() as { content: string };
+    assert.match(listRow.content, /live_runtime_registry/);
+    const readRegRow = db.prepare("SELECT content FROM messages WHERE tool_name = 'read_file' ORDER BY seq DESC LIMIT 1").get() as { content: string };
+    assert.match(readRegRow.content, /static git template/);
+    const logsRow = db.prepare("SELECT content FROM messages WHERE tool_name = 'get_app_logs' ORDER BY seq DESC LIMIT 1").get() as { content: string };
+    assert.match(logsRow.content, /\[REDACTED\]/);
+    assert.doesNotMatch(logsRow.content, /sk-or-v1-/);
+
+    // 4. gitLog(ref) validation and gitSyncMainSafe guards
+    const repoDir = path.join(appsDir, "chronos");
+    fs.mkdirSync(repoDir, { recursive: true });
+    execFileSync("git", ["init", "-b", "main"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.name", "t"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.email", "t@localhost"], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, "a.txt"), "1\n");
+    execFileSync("git", ["add", "a.txt"], { cwd: repoDir });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir });
+    const sbCfg = {
+      appsWorkspaceDir: appsDir,
+      stagingDir: tmpDir,
+      templatesDir: tmpDir,
+      sentinelUrl: "http://127.0.0.1:9",
+      sentinelToken: "tok",
+    };
+    const mainLog = await gitLog(sbCfg, "app", 5, "chronos", "main");
+    assert.match(mainLog, /init/);
+    await assert.rejects(() => gitLog(sbCfg, "app", 5, "chronos", "--all"), PolicyError);
+    await assert.rejects(() => gitLog(sbCfg, "app", 5, "chronos", "main..HEAD"), PolicyError);
+    await assert.rejects(() => gitSyncMainSafe(sbCfg, "staging", "chronos"), PolicyError);
+    fs.writeFileSync(path.join(repoDir, "a.txt"), "dirty\n");
+    await assert.rejects(() => gitSyncMainSafe(sbCfg, "app", "chronos"), /working_tree_dirty/);
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

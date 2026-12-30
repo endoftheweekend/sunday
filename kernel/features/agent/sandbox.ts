@@ -28,6 +28,7 @@ const OWNER_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const FEAT_BRANCH_RE = /^feat\/[a-z0-9][a-z0-9._-]{0,60}$/;
 const APP_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,60}$/;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,64}$/i;
+const GIT_REF_RE = /^[A-Za-z0-9._/-]{1,80}$/;
 
 const MAX_READ_BYTES = 16_000;
 const MAX_READ_LINES = 250;
@@ -60,7 +61,10 @@ export function resolveScopeRoot(cfg: SandboxConfig, scope: SandboxScope, appNam
   }
   if (scope === "app") {
     if (!appName || !APP_SLUG_RE.test(appName)) {
-      throw new PolicyError("invalid_app_name", 400);
+      throw new PolicyError(
+        `invalid_app_name: got "${appName ?? ""}". Pass a lowercase slug like "chronos" (not "sunday-app-chronos" or empty).`,
+        400,
+      );
     }
     const dir = resolveSafePath(cfg.appsWorkspaceDir, appName);
     fs.mkdirSync(dir, { recursive: true });
@@ -110,8 +114,10 @@ export function readSandboxFile(
   const safe = resolveSafePath(root, relPath);
   const realRoot = fs.realpathSync(root);
   const rel = path.relative(realRoot, safe).replaceAll("\\", "/");
-  if (rel.split("/").some((seg) => EXCLUDED_DIRS.has(seg))) {
-    throw new PolicyError("excluded_dir_read_blocked");
+  const blockedSeg = rel.split("/").find((seg) => EXCLUDED_DIRS.has(seg));
+  if (blockedSeg) {
+    const hint = blockedSeg === ".git" ? " Use git_log(ref: 'origin/main') or git_status instead." : "";
+    throw new PolicyError(`excluded_dir_read_blocked (${blockedSeg}/).${hint}`);
   }
   const raw = fs.readFileSync(safe, "utf8");
   const lines = raw.split(/\r?\n/);
@@ -345,10 +351,20 @@ export async function gitLog(
   scope: SandboxScope,
   maxCount = 20,
   appName?: string,
+  ref?: string,
 ): Promise<string> {
   const dir = resolveScopeRoot(cfg, scope, appName);
   const n = Math.max(1, Math.min(100, Math.floor(Number(maxCount) || 20)));
-  return runGit(dir, ["log", "-n", String(n), "--oneline", "--decorate"], cfg, false);
+  const args = ["log", "-n", String(n), "--oneline", "--decorate"];
+  if (ref && ref.trim()) {
+    const cleanRef = ref.trim();
+    assertNoFlag(cleanRef, "ref");
+    if (cleanRef.includes("..") || !GIT_REF_RE.test(cleanRef)) {
+      throw new PolicyError("invalid_git_ref", 400);
+    }
+    args.push(cleanRef);
+  }
+  return runGit(dir, args, cfg, false);
 }
 
 export async function gitFetchViaSentinel(
@@ -358,7 +374,28 @@ export async function gitFetchViaSentinel(
 ): Promise<string> {
   if (scope === "templates") throw new PolicyError("templates_read_only");
   const dir = resolveScopeRoot(cfg, scope, appName);
-  return runGit(dir, ["fetch", "origin"], cfg, true);
+  const out = (await runGit(dir, ["fetch", "origin"], cfg, true)).trim();
+  if (out) return out;
+  const originMain = await runGit(dir, ["rev-parse", "--short", "origin/main"], cfg, false, false).catch(() => "");
+  return originMain.trim() ? `up_to_date (origin/main=${originMain.trim()})` : "up_to_date";
+}
+
+export async function gitSyncMainSafe(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  appName?: string,
+): Promise<string> {
+  if (scope !== "app") throw new PolicyError("git_sync_main_app_scope_only");
+  const dir = resolveScopeRoot(cfg, "app", appName);
+  const dirty = (await runGit(dir, ["status", "--porcelain"], cfg, false, false)).trim();
+  if (dirty) {
+    throw new PolicyError("working_tree_dirty", 409);
+  }
+  await runGit(dir, ["fetch", "origin"], cfg, true);
+  await runGit(dir, ["checkout", "main"], cfg, false);
+  const mergeOut = await runGit(dir, ["merge", "--ff-only", "origin/main"], cfg, false);
+  const head = (await runGit(dir, ["rev-parse", "--short", "HEAD"], cfg, false)).trim();
+  return `${mergeOut.trim() || "Already up to date."}\nHEAD=${head}`;
 }
 
 export async function gitCommitSafe(

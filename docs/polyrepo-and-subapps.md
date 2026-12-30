@@ -6,7 +6,7 @@ Purpose: Defines the GitHub Org PR workflow, apps/registry.json schema, BASE_PAT
 - **Step-by-step guide:** See `docs/creating-a-subapp.md` for scaffolding, testing, publishing, deploying, and registering a new sub-app.
 - **Visibility:** New `sunday-app-<name>` repos are created **public by default** unless the user explicitly marks an app private in `/chat`.
 - **PR-first policy:** All sub-app and `kernel` changes happen on `feat/<slug>` branches. After SHA-256 diff-hash approval in `/chat`, `sentinel` pushes the branch and opens a Pull Request (and for newly scaffolded sub-apps, creates the repo first).
-- **No Git submodules:** Each sub-app is a plain Git checkout under `/srv/sunday/workspace/apps/<name>`, tracked by pinned `commit_sha` in `apps/registry.json`.
+- **No Git submodules:** Each sub-app is a plain Git checkout under `/srv/sunday/workspace/apps/<name>`, tracked by pinned `commit_sha` in the **live runtime** `/srv/sunday/apps/registry.json` (read via `list_apps`). The `apps/registry.json` file inside the git repo / `sunday-staging` is only a static empty template.
 
 ## `apps/registry.json` Schema
 ```json

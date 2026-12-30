@@ -145,11 +145,14 @@ test("deriveSessionTitle and groupMessagesWithTools handle markdown and tool run
     { seq: 2, role: "tool", tool_name: "read_file", content: 'Tool result (read_file):\n{"path":"kernel/ui/pages.ts"}' },
     { seq: 3, role: "tool", tool_name: "git_commit", content: "Tool error (git_commit): path_not_evolvable:plans/" },
     { seq: 4, role: "assistant", content: "Done." },
+    { seq: 5, role: "tool", tool_name: "approval_outcome", content: "✓ Approved and executed `deploy_app` on `chronos`." },
   ]);
-  assert.equal(grouped.messages.length, 2);
+  assert.equal(grouped.messages.length, 3);
   assert.equal(grouped.messages[1]?.tools?.length, 2);
   assert.equal(grouped.messages[1]?.tools?.[0]?.ok, true);
   assert.equal(grouped.messages[1]?.tools?.[0]?.label, "✓ read_file kernel/ui/pages.ts");
   assert.equal(grouped.messages[1]?.tools?.[1]?.ok, false);
+  assert.equal(grouped.messages[2]?.role, "assistant");
+  assert.equal(grouped.messages[2]?.content, "✓ Approved and executed `deploy_app` on `chronos`.");
   assert.equal(grouped.trailingTools.length, 0);
 });

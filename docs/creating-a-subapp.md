@@ -53,7 +53,7 @@ Repos live in the configured GitHub Organization (`github_org` in `sentinel/rout
 2. **Clone into the workspace** with `git_clone_repo` (`scope: "app"`, `app_name: "<name>"`, `owner: "<org>"`, `repo: "sunday-app-<name>"`).
 3. **Branch off `feat/<slug>` from `main`** using `git_checkout_branch`, scaffold/edit the app, commit with `git_commit`, and propose `open_pr` (with `push_branch: true`). Because `feat/<slug>` branches from GitHub's `main`, PRs always share history cleanly.
 
-- **From `/chat` (preferred):** Follow the `create_app_repo` → `git_clone_repo` → `git_checkout_branch("feat/<slug>")` → `open_pr` flow, then propose `create_and_deploy_app` or `deploy_app` with the real non-zero commit SHA (`7–64` hex chars).
+- **From `/chat` (preferred):** Follow the `create_app_repo` → `git_clone_repo` → `git_checkout_branch("feat/<slug>")` → `open_pr` → merge → `git_sync_main` → **`deploy_app`** flow with the real non-zero commit SHA (`7–64` hex chars). *(Only use `create_and_deploy_app` when the GitHub repo has **not** been created yet — it also calls `create-app-repo` internally and will fail with `422` if the repo already exists. Use `list_apps` to verify deployed apps — `staging/apps/registry.json` is only a static git template.)*
 - **Direct API (operator/testing):**
   ```text
   POST http://sentinel:8081/v1/github/create-app-repo
