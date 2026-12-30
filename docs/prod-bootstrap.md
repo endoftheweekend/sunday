@@ -96,6 +96,10 @@ fi
 if [ ! -d /srv/sunday/workspace/sunday-staging/.git ]; then
   git clone --config core.hooksPath=/dev/null \
     https://github.com/<your-owner>/sunday.git /srv/sunday/workspace/sunday-staging
+  git -C /srv/sunday/workspace/sunday-staging remote set-url origin \
+    "http://sentinel:8081/v1/github/git/<your-owner>/sunday.git"
+  git -C /srv/sunday/workspace/sunday-staging config user.name "sunday-agent"
+  git -C /srv/sunday/workspace/sunday-staging config user.email "sunday@localhost"
   sudo chown -R 10001:10001 /srv/sunday/workspace/sunday-staging
 fi
 ```

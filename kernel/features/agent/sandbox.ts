@@ -116,7 +116,10 @@ export function readSandboxFile(
   const rel = path.relative(realRoot, safe).replaceAll("\\", "/");
   const blockedSeg = rel.split("/").find((seg) => EXCLUDED_DIRS.has(seg));
   if (blockedSeg) {
-    const hint = blockedSeg === ".git" ? " Use git_log(ref: 'origin/main') or git_status instead." : "";
+    const hint =
+      blockedSeg === ".git"
+        ? " Use git_log(ref: 'HEAD'), git_show(ref: '<sha>'), or git_status instead (or git_log(ref: 'origin/main') after git_fetch)."
+        : "";
     throw new PolicyError(`excluded_dir_read_blocked (${blockedSeg}/).${hint}`);
   }
   const raw = fs.readFileSync(safe, "utf8");
@@ -161,8 +164,17 @@ export function editSandboxFile(
   if (idx === -1) {
     throw new PolicyError("target_not_found", 400);
   }
-  if (current.indexOf(target, idx + target.length) !== -1) {
-    throw new PolicyError("target_not_unique", 400);
+  const lines: number[] = [];
+  let pos = 0;
+  while ((pos = current.indexOf(target, pos)) !== -1) {
+    lines.push(current.slice(0, pos).split(/\r?\n/).length);
+    pos += Math.max(1, target.length);
+  }
+  if (lines.length > 1) {
+    throw new PolicyError(
+      `target_not_unique: matched ${lines.length} times (lines ${lines.slice(0, 8).join(", ")}) — include more surrounding lines.`,
+      400,
+    );
   }
   const updated = current.slice(0, idx) + replacement + current.slice(idx + target.length);
   fs.writeFileSync(safe, updated, "utf8");
@@ -352,10 +364,14 @@ export async function gitLog(
   maxCount = 20,
   appName?: string,
   ref?: string,
+  stat = false,
 ): Promise<string> {
   const dir = resolveScopeRoot(cfg, scope, appName);
   const n = Math.max(1, Math.min(100, Math.floor(Number(maxCount) || 20)));
   const args = ["log", "-n", String(n), "--oneline", "--decorate"];
+  if (stat) {
+    args.push("--stat");
+  }
   if (ref && ref.trim()) {
     const cleanRef = ref.trim();
     assertNoFlag(cleanRef, "ref");
@@ -367,6 +383,23 @@ export async function gitLog(
   return runGit(dir, args, cfg, false);
 }
 
+export async function gitShow(
+  cfg: SandboxConfig,
+  scope: SandboxScope,
+  ref = "HEAD",
+  appName?: string,
+  statOnly = false,
+): Promise<string> {
+  const dir = resolveScopeRoot(cfg, scope, appName);
+  const cleanRef = (ref || "HEAD").trim();
+  assertNoFlag(cleanRef, "ref");
+  if (cleanRef.includes("..") || !GIT_REF_RE.test(cleanRef)) {
+    throw new PolicyError("invalid_git_ref", 400);
+  }
+  const args = statOnly ? ["show", "--stat", cleanRef] : ["show", "--stat", "--patch", cleanRef];
+  return runGit(dir, args, cfg, false);
+}
+
 export async function gitFetchViaSentinel(
   cfg: SandboxConfig,
   scope: SandboxScope,
@@ -374,7 +407,18 @@ export async function gitFetchViaSentinel(
 ): Promise<string> {
   if (scope === "templates") throw new PolicyError("templates_read_only");
   const dir = resolveScopeRoot(cfg, scope, appName);
-  const out = (await runGit(dir, ["fetch", "origin"], cfg, true)).trim();
+  let out: string;
+  try {
+    out = (await runGit(dir, ["fetch", "origin"], cfg, true)).trim();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("returned error: 403")) {
+      throw new Error(
+        `${msg}\nHint: Sentinel returned 403. For staging, verify origin remote matches control_repo_owner/control_repo_name in sentinel/routes.yaml (use make vm-set-github-org ORG=<org> locally). Do not queue open_pr(push_branch: true) until fetch/push succeeds.`,
+      );
+    }
+    throw err;
+  }
   if (out) return out;
   const originMain = await runGit(dir, ["rev-parse", "--short", "origin/main"], cfg, false, false).catch(() => "");
   return originMain.trim() ? `up_to_date (origin/main=${originMain.trim()})` : "up_to_date";
@@ -567,5 +611,15 @@ export async function gitPushBranchViaSentinel(
     throw new PolicyError("direct_main_push_blocked");
   }
   const dir = resolveScopeRoot(cfg, scope, appName);
-  return runGit(dir, ["push", "-u", "origin", branch], cfg, true);
+  try {
+    return await runGit(dir, ["push", "-u", "origin", branch], cfg, true);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("returned error: 403")) {
+      throw new Error(
+        `${msg}\nHint: Sentinel returned 403. For staging, verify origin remote matches control_repo_owner/control_repo_name in sentinel/routes.yaml (use make vm-set-github-org ORG=<org> locally). Do not queue open_pr(push_branch: true) until fetch/push succeeds.`,
+      );
+    }
+    throw err;
+  }
 }

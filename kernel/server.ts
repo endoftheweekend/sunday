@@ -10,7 +10,7 @@ import {
 } from "./core/auth/index.js";
 import { SentinelClient } from "./core/clients/sentinel.js";
 import { DeployerClient } from "./core/clients/deployer.js";
-import { loadRegistry } from "./core/registry/index.js";
+import { loadRegistry, saveRegistry } from "./core/registry/index.js";
 import { TurnRunner } from "./core/turns/index.js";
 import { PolicyError, redactSecrets } from "./core/policy/index.js";
 import { MetricsRangeError, MetricsService, parseMetricsRange } from "./features/metrics.js";
@@ -373,7 +373,18 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
       }
 
       if (method === "GET" && pathname === "/") {
-        return sendHtml(res, 200, renderHomePage(loadRegistry(cfg.registryPath), user.username));
+        const reg = loadRegistry(cfg.registryPath);
+        try {
+          const stats = await deployer.stats();
+          const byApp = new Map(stats.map((c) => [c.app, c.state.toLowerCase()]));
+          for (const app of Object.values(reg.apps)) {
+            const state = byApp.get(app.name);
+            if (!state) continue;
+            if (state === "running") app.status = "running";
+            else if (state === "exited" || state === "dead" || state === "created") app.status = "stopped";
+          }
+        } catch { /* keep registry status if deployer unreachable */ }
+        return sendHtml(res, 200, renderHomePage(reg, user.username));
       }
 
       if (method === "GET" && pathname === "/chat") {
@@ -788,8 +799,17 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
       if (method === "POST" && appActionMatch) {
         const app = appActionMatch[1]!;
         const action = appActionMatch[2]!;
-        if (action === "stop") await deployer.stop(app);
-        else await deployer.restart(app);
+        const result = action === "stop" ? await deployer.stop(app) : await deployer.restart(app);
+        if (result.ok !== false) {
+          const reg = loadRegistry(cfg.registryPath);
+          if (reg.apps[app]) {
+            reg.apps[app] = {
+              ...reg.apps[app],
+              status: action === "stop" ? "stopped" : "running",
+            };
+            saveRegistry(cfg.registryPath, reg);
+          }
+        }
         res.writeHead(303, { Location: "/" });
         res.end();
         return;
