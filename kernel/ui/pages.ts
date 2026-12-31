@@ -328,6 +328,11 @@ export function renderChatPage(opts: {
           <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--bg)]/90 px-3 py-2 sm:px-5">
             <input type="search" x-model="modelQuery" placeholder="Filter models…"
               class="h-9 w-full min-w-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)] sm:w-44">
+            <label class="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--muted)] transition hover:border-[var(--border-strong)]"
+              title="Show only free models">
+              <input type="checkbox" class="accent-[var(--accent)]" x-model="freeOnly" @change="saveFreeOnly()">
+              <span>Free only</span>
+            </label>
             <select x-model="model" aria-label="Model"
               class="h-9 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-xs text-[var(--text)] outline-none transition focus:border-[var(--accent)] sm:max-w-[300px]">
               <option :value="model" x-text="model"></option>
@@ -580,6 +585,9 @@ export function renderChatPage(opts: {
             return 5;
           })(),
           modelQuery: "",
+          freeOnly: (() => {
+            try { return localStorage.getItem("sunday.freeOnly") === "true"; } catch { return false; }
+          })(),
           models: [],
           messages: boot.messages || [],
           approvals: boot.approvals || [],
@@ -625,9 +633,13 @@ export function renderChatPage(opts: {
             try { localStorage.setItem("sunday.showArchived", this.showArchived ? "true" : "false"); } catch {}
           },
           get filteredModels() {
+            const base = this.freeOnly ? this.models.filter((m) => m.is_free === true) : this.models;
             const q = this.modelQuery.trim().toLowerCase();
-            if (!q) return this.models.slice(0, 60);
-            return this.models.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)).slice(0, 60);
+            if (!q) return base.slice(0, 60);
+            return base.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)).slice(0, 60);
+          },
+          saveFreeOnly() {
+            try { localStorage.setItem("sunday.freeOnly", this.freeOnly ? "true" : "false"); } catch {}
           },
           formatModelLabel(m) {
             if (m.is_free) return m.id + " [:free]";
