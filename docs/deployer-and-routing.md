@@ -20,6 +20,7 @@ All endpoints validate `app` against `^[a-z0-9][a-z0-9-]{0,30}$` (rejecting rese
 - `POST /v1/apps/{app}/restart` — Graceful restart of labeled sub-app only.
 - `GET /v1/apps/{app}/logs?tail=200` — Bounded container logs.
 - `GET /v1/stats` — Per-container CPU, working-set memory, PIDs, and state for `/api/metrics`.
+- `POST /v1/tests/run` — Input: `{ scope: "app" | "staging", app_name?, suite: "ts_typecheck" | "ts_test" | "go_test" | "kernel_test" }`. Runs allowlisted test commands in an ephemeral offline container (`NetworkMode: "none"`, `User: 10001:10001`, `CapDrop: ALL`, `no-new-privileges`, `ReadonlyRootfs: true`, `512 MiB` RAM, `1.0` CPU, `128` PIDs, target mounted `/src:ro`, writable `tmpfs` `/tmp` + `/work`, zero secrets/data mounts, `60s` timeout, `16 KB` output cap, unconditional container removal). `kernel_test` requires `scope: "staging"`.
 
 ## Zero-Reload Nginx Routing (Strip-Prefix)
 Nginx requires zero config edits or reloads when new sub-apps deploy:

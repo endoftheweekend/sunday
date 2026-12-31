@@ -28,8 +28,8 @@ Every sub-app must satisfy all of the following before `deployer` will keep it r
 - **Ignore rules:** Keep `.gitignore` strict (exclude `.env*`, `*.sqlite*`, `node_modules/`, `dist/`, secrets).
 - **Optional LLM proxy (`llm` block):** Default is `llm.enabled: false`. Never embed raw OpenRouter keys; when explicitly enabled, `deployer` injects `SUNDAY_LLM_BASE_URL=http://kernel:3000/internal/llm/v1` and a revocable `SUNDAY_APP_TOKEN`.
 
-## 3. Test Locally
-Run unit tests and verify standalone behavior with both `BASE_PATH=""` and `BASE_PATH=/apps/<name>`:
+## 3. Test Locally (or via `run_tests`)
+From `/chat`, use the sandboxed **`run_tests`** tool (`scope: "app"`, `app_name: "<name>"`, `suite: "ts_typecheck" | "ts_test" | "go_test"`) before proposing `open_pr`. For direct local testing on the host/dev PC, verify standalone behavior with both `BASE_PATH=""` and `BASE_PATH=/apps/<name>`:
 
 ```bash
 # TypeScript sub-app
