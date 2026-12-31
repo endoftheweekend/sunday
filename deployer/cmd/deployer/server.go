@@ -355,24 +355,26 @@ func (d *Deployer) handleRunTests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var image string
-	var shellCmd string
+	var testCmd string
+	var buildContextDir string
+	var checkNodeModulesDir string
 	switch req.Suite {
 	case "ts_typecheck":
 		image = "node:24-alpine"
-		shellCmd = "cp -a /src/. /work && cd /work && npm run typecheck"
+		testCmd = "npm run typecheck"
 	case "ts_test":
 		image = "node:24-alpine"
-		shellCmd = "cp -a /src/. /work && cd /work && npm run build && npm test"
+		testCmd = "npm run build && npm test"
 	case "go_test":
 		image = "golang:1.24-alpine"
-		shellCmd = "cp -a /src/. /work && cd /work && go vet ./... && go test ./..."
+		testCmd = "go vet ./... && go test ./..."
 	case "kernel_test":
 		if req.Scope != "staging" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "kernel_test_requires_staging_scope"})
 			return
 		}
 		image = "node:24-alpine"
-		shellCmd = "cp -a /src/. /work && cd /work/kernel && npm run build && node --test dist/features/agent/agent.test.js dist/server.test.js"
+		testCmd = "npm run build && node --test dist/features/agent/agent.test.js dist/server.test.js"
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_test_suite"})
 		return
@@ -392,8 +394,12 @@ func (d *Deployer) handleRunTests(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "workspace_escape_blocked"})
 			return
 		}
+		buildContextDir = targetDir
+		checkNodeModulesDir = filepath.Join(targetDir, "node_modules")
 	case "staging":
 		targetDir = filepath.Join(filepath.Dir(d.cfg.WorkspaceRoot), "sunday-staging")
+		buildContextDir = filepath.Join(targetDir, "kernel")
+		checkNodeModulesDir = filepath.Join(buildContextDir, "node_modules")
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_scope"})
 		return
@@ -403,7 +409,64 @@ func (d *Deployer) handleRunTests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	useBuilderImage := false
+	if req.Suite == "ts_typecheck" || req.Suite == "ts_test" || req.Suite == "kernel_test" {
+		if _, err := os.Stat(checkNodeModulesDir); err != nil {
+			if _, dfErr := os.Stat(filepath.Join(buildContextDir, "Dockerfile")); dfErr == nil {
+				tmpTag := fmt.Sprintf("sunday-test-img:%d", time.Now().UnixNano())
+				buildLogs, err := d.docker.BuildImageTarget(ctx, buildContextDir, tmpTag, d.cfg.Platform, "builder")
+				if err != nil {
+					writeJSON(w, http.StatusOK, map[string]any{
+						"ok":          false,
+						"exit_code":   -1,
+						"duration_ms": time.Since(start).Milliseconds(),
+						"output":      "builder stage failed: " + err.Error() + "\n" + buildLogs,
+						"truncated":   false,
+					})
+					return
+				}
+				image = tmpTag
+				useBuilderImage = true
+				defer func() {
+					cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cleanCancel()
+					_ = d.docker.RemoveImage(cleanCtx, tmpTag)
+				}()
+			}
+		}
+	}
+
+	var shellCmd string
+	var binds []string
+	if useBuilderImage {
+		shellCmd = "for item in /app/*; do n=$(basename \"$item\"); [ \"$n\" = \"node_modules\" ] && ln -s \"$item\" \"/work/$n\" || cp -r \"$item\" \"/work/$n\"; done && cd /work && " + testCmd
+	} else {
+		subDir := ""
+		if req.Suite == "kernel_test" {
+			subDir = "/kernel"
+		}
+		shellCmd = "cp -r /src/. /work && cd /work" + subDir + " && " + testCmd
+		binds = []string{targetDir + ":/src:ro"}
+	}
+
 	containerName := fmt.Sprintf("sunday-test-%d", time.Now().UnixNano())
+	hostCfg := map[string]any{
+		"NetworkMode":    "none",
+		"CapDrop":        []string{"ALL"},
+		"SecurityOpt":    []string{"no-new-privileges:true"},
+		"Memory":         int64(512) * 1024 * 1024,
+		"NanoCpus":       int64(1_000_000_000),
+		"PidsLimit":      int64(128),
+		"Tmpfs":          map[string]string{"/tmp": "rw,size=128m", "/work": "rw,size=256m"},
+		"ReadonlyRootfs": true,
+	}
+	if len(binds) > 0 {
+		hostCfg["Binds"] = binds
+	}
 	spec := map[string]any{
 		"Image": image,
 		"User":  "10001:10001",
@@ -417,28 +480,15 @@ func (d *Deployer) handleRunTests(w http.ResponseWriter, r *http.Request) {
 			"NPM_CONFIG_CACHE=/tmp/npmcache",
 			"CI=true",
 		},
-		"HostConfig": map[string]any{
-			"NetworkMode":    "none",
-			"CapDrop":        []string{"ALL"},
-			"SecurityOpt":    []string{"no-new-privileges:true"},
-			"Memory":         int64(512) * 1024 * 1024,
-			"NanoCpus":       int64(1_000_000_000),
-			"PidsLimit":      int64(128),
-			"Binds":          []string{targetDir + ":/src:ro"},
-			"Tmpfs":          map[string]string{"/tmp": "rw,size=128m", "/work": "rw,size=256m"},
-			"ReadonlyRootfs": true,
-		},
+		"HostConfig": hostCfg,
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancel()
 	defer func() {
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanCancel()
 		_ = d.docker.RemoveContainer(cleanCtx, containerName, true)
 	}()
 
-	start := time.Now()
 	if _, err := d.docker.CreateContainer(ctx, containerName, spec); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
