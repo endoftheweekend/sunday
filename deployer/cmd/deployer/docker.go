@@ -144,6 +144,10 @@ func CreateTarContext(rootDir string) (*bytes.Buffer, error) {
 }
 
 func (d *DockerClient) BuildImage(ctx context.Context, contextDir, tag, platform string) (string, error) {
+	return d.BuildImageTarget(ctx, contextDir, tag, platform, "")
+}
+
+func (d *DockerClient) BuildImageTarget(ctx context.Context, contextDir, tag, platform, target string) (string, error) {
 	tarBuf, err := CreateTarContext(contextDir)
 	if err != nil {
 		return "", err
@@ -154,6 +158,9 @@ func (d *DockerClient) BuildImage(ctx context.Context, contextDir, tag, platform
 	q.Set("forcerm", "true")
 	if platform != "" {
 		q.Set("platform", platform)
+	}
+	if target != "" {
+		q.Set("target", target)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.baseURL+"/build?"+q.Encode(), tarBuf)
 	if err != nil {
@@ -259,6 +266,17 @@ func (d *DockerClient) RemoveContainer(ctx context.Context, name string, force b
 	return fmt.Errorf("remove failed (%d): %s", code, string(body))
 }
 
+func (d *DockerClient) RemoveImage(ctx context.Context, tag string) error {
+	code, body, err := d.doJSON(ctx, http.MethodDelete, "/images/"+url.PathEscape(tag)+"?force=true", nil, nil)
+	if err != nil {
+		return err
+	}
+	if code == http.StatusNotFound || (code >= 200 && code < 300) {
+		return nil
+	}
+	return fmt.Errorf("remove image failed (%d): %s", code, string(body))
+}
+
 func (d *DockerClient) CreateContainer(ctx context.Context, name string, spec map[string]any) (string, error) {
 	var out struct {
 		ID string `json:"Id"`
@@ -294,6 +312,20 @@ func (d *DockerClient) Logs(ctx context.Context, name string, tail int) (string,
 		return "", fmt.Errorf("logs failed (%d)", code)
 	}
 	return stripDockerLogFrames(body), nil
+}
+
+func (d *DockerClient) WaitContainer(ctx context.Context, name string) (int, error) {
+	var out struct {
+		StatusCode int `json:"StatusCode"`
+	}
+	code, body, err := d.doJSON(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/wait", nil, &out)
+	if err != nil {
+		return -1, err
+	}
+	if code >= 300 {
+		return -1, fmt.Errorf("wait failed (%d): %s", code, string(body))
+	}
+	return out.StatusCode, nil
 }
 
 func stripDockerLogFrames(raw []byte) string {

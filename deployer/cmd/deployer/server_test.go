@@ -144,3 +144,112 @@ func TestDeployerPoliciesAndImageRetention(t *testing.T) {
 		t.Fatalf("expected CapDrop ALL, got %v", caps)
 	}
 }
+
+func TestRunTestsSandboxPolicies(t *testing.T) {
+	var mu sync.Mutex
+	var createdSpec map[string]any
+	var removedContainers []string
+
+	fakeDocker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/containers/create"):
+			_ = json.NewDecoder(r.Body).Decode(&createdSpec)
+			_, _ = w.Write([]byte(`{"Id":"testcid"}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/wait"):
+			_, _ = w.Write([]byte(`{"StatusCode":0}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/logs"):
+			_, _ = w.Write([]byte("ok 3 tests passed"))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/containers/"):
+			removedContainers = append(removedContainers, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeDocker.Close()
+
+	baseDir := t.TempDir()
+	wsRoot := filepath.Join(baseDir, "apps")
+	stagingDir := filepath.Join(baseDir, "sunday-staging")
+	if err := os.MkdirAll(filepath.Join(wsRoot, "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	d := NewDeployer(DeployerConfig{
+		Token:         "deploy-secret",
+		WorkspaceRoot: wsRoot,
+		DataRoot:      t.TempDir(),
+		HostDataRoot:  "/srv/sunday/data/apps",
+		AppsNetwork:   "sunday-apps-net",
+	}, NewDockerHTTPClient(fakeDocker.URL), nil)
+	ts := httptest.NewServer(d.Handler())
+	defer ts.Close()
+
+	// Invalid suite rejected (400)
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/tests/run", strings.NewReader(`{"scope":"app","app_name":"demo","suite":"rm_rf"}`))
+	req.Header.Set("X-Deployer-Token", "deploy-secret")
+	resp, _ := http.DefaultClient.Do(req)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid suite status = %d, want 400", resp.StatusCode)
+	}
+
+	// kernel_test on app scope rejected (400)
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/v1/tests/run", strings.NewReader(`{"scope":"app","app_name":"demo","suite":"kernel_test"}`))
+	req.Header.Set("X-Deployer-Token", "deploy-secret")
+	resp, _ = http.DefaultClient.Do(req)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("kernel_test on app status = %d, want 400", resp.StatusCode)
+	}
+
+	// Path traversal app_name rejected (403)
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/v1/tests/run", strings.NewReader(`{"scope":"app","app_name":"../secret","suite":"ts_test"}`))
+	req.Header.Set("X-Deployer-Token", "deploy-secret")
+	resp, _ = http.DefaultClient.Do(req)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("traversal app status = %d, want 403", resp.StatusCode)
+	}
+
+	// Valid app ts_test enforces offline non-root sandbox and cleans up container
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/v1/tests/run", strings.NewReader(`{"scope":"app","app_name":"demo","suite":"ts_test"}`))
+	req.Header.Set("X-Deployer-Token", "deploy-secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || out["ok"] != true {
+		t.Fatalf("valid ts_test status=%d out=%v", resp.StatusCode, out)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if createdSpec["User"] != "10001:10001" {
+		t.Fatalf("expected non-root 10001:10001, got %v", createdSpec["User"])
+	}
+	hc := createdSpec["HostConfig"].(map[string]any)
+	if hc["NetworkMode"] != "none" {
+		t.Fatalf("expected NetworkMode none, got %v", hc["NetworkMode"])
+	}
+	if hc["ReadonlyRootfs"] != true {
+		t.Fatalf("expected ReadonlyRootfs true, got %v", hc["ReadonlyRootfs"])
+	}
+	caps := hc["CapDrop"].([]any)
+	if len(caps) != 1 || caps[0] != "ALL" {
+		t.Fatalf("expected CapDrop ALL, got %v", caps)
+	}
+	if len(removedContainers) != 1 {
+		t.Fatalf("expected container cleanup, removed=%v", removedContainers)
+	}
+}

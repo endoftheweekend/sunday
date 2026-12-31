@@ -19,6 +19,22 @@ export interface ContainerStats {
   pids: number;
 }
 
+export interface RunTestsRequest {
+  scope: "app" | "staging";
+  app_name?: string;
+  suite: "ts_typecheck" | "ts_test" | "go_test" | "kernel_test";
+}
+
+export interface RunTestsResponse {
+  ok: boolean;
+  exit_code?: number;
+  timed_out?: boolean;
+  duration_ms?: number;
+  output?: string;
+  truncated?: boolean;
+  error?: string;
+}
+
 export class DeployerClient {
   private readonly baseUrl: string;
   private readonly token: string;
@@ -73,5 +89,14 @@ export class DeployerClient {
     if (!res.ok) throw new Error(`deployer stats failed: ${res.status}`);
     const data = (await res.json()) as { containers?: ContainerStats[] };
     return data.containers ?? [];
+  }
+
+  async runTests(req: RunTestsRequest): Promise<RunTestsResponse> {
+    const res = await fetch(`${this.baseUrl}/v1/tests/run`, {
+      method: "POST",
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(req),
+    });
+    return (await res.json()) as RunTestsResponse;
   }
 }

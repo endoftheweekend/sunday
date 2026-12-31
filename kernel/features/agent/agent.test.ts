@@ -1074,3 +1074,71 @@ test("searchHistoryFts handles punctuation/identifiers, target_not_unique report
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("run_tests dispatches to deployer.runTests, validates scope/suite, and redacts secrets", async () => {
+  const db = openDatabase(":memory:");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sunday-runtests-"));
+  const calls: Array<{ scope: string; app_name?: string; suite: string }> = [];
+  const fakeDeployer = {
+    async runTests(req: { scope: string; app_name?: string; suite: string }) {
+      calls.push(req);
+      return { ok: true, exit_code: 0, output: "pass key=sk-or-v1-supersecretkeyvalue1234567890" };
+    },
+  } as unknown as DeployerClient;
+  let step = 0;
+  const fakeSentinel = {
+    async chatCompletions() {
+      step++;
+      if (step === 1) {
+        return new Response(
+          `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"r1","function":{"name":"run_tests","arguments":"{\\"scope\\":\\"app\\",\\"app_name\\":\\"demo\\",\\"suite\\":\\"kernel_test\\"}"}},{"index":1,"id":"r2","function":{"name":"run_tests","arguments":"{\\"scope\\":\\"app\\",\\"app_name\\":\\"demo\\",\\"suite\\":\\"ts_test\\"}"}}]}}]}\n\ndata: [DONE]\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      return new Response(
+        `data: {"choices":[{"delta":{"content":"tests ran"}}]}\n\ndata: [DONE]\n\n`,
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  } as unknown as SentinelClient;
+
+  try {
+    db.prepare("INSERT INTO sessions (id, title) VALUES ('s1', 'Tests')").run();
+    db.prepare("INSERT INTO turns (id, session_id, status, model) VALUES ('t1', 's1', 'running', 'm:free')").run();
+    const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    const status = await runChatTurn(
+      {
+        db,
+        sentinel: fakeSentinel,
+        deployer: fakeDeployer,
+        docsDir: tmpDir,
+        appsWorkspaceDir: tmpDir,
+        stagingDir: tmpDir,
+        registryPath: path.join(tmpDir, "registry.json"),
+      },
+      {
+        sessionId: "s1",
+        turnId: "t1",
+        model: "m:free",
+        stepLimit: 3,
+        signal: new AbortController().signal,
+        emit: (type, payload) => events.push({ type, payload }),
+      },
+    );
+    assert.equal(status, "completed");
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], { scope: "app", app_name: "demo", suite: "ts_test" });
+    assert.equal(
+      events.some((e) => e.type === "tool_result" && e.payload.name === "run_tests" && e.payload.ok === false),
+      true,
+    );
+    const toolRow = db
+      .prepare("SELECT content FROM messages WHERE tool_name = 'run_tests' ORDER BY seq DESC LIMIT 1")
+      .get() as { content: string };
+    assert.match(toolRow.content, /\[REDACTED\]/);
+    assert.doesNotMatch(toolRow.content, /sk-or-v1-/);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
