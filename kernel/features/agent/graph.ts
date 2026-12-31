@@ -764,6 +764,22 @@ const TOOL_SCHEMAS = [
   {
     type: "function",
     function: {
+      name: "run_tests",
+      description: "Run an allowlisted test suite in an isolated offline sandbox container (NetworkMode: none, non-root, no secrets, 60s timeout) via deployer. Use before proposing open_pr.",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: { type: "string", enum: ["app", "staging"] },
+          app_name: { type: "string" },
+          suite: { type: "string", enum: ["ts_typecheck", "ts_test", "go_test", "kernel_test"] },
+        },
+        required: ["scope", "suite"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "git_fetch",
       description: "Fetch remote refs from origin through sentinel in staging or an app repo.",
       parameters: {
@@ -1038,6 +1054,27 @@ async function executeSafeTool(
       const tail = Math.max(10, Math.min(200, Math.floor(Number(args.tail ?? 80) || 80)));
       const res = await deps.deployer.logs(appName, tail);
       return redactSecrets(JSON.stringify(res)).slice(0, 12_000);
+    }
+    case "run_tests": {
+      if (scope !== "app" && scope !== "staging") {
+        throw new PolicyError(`invalid_scope:${scope} (expected 'app' or 'staging')`, 400);
+      }
+      const suite = String(args.suite ?? "").trim();
+      if (!["ts_typecheck", "ts_test", "go_test", "kernel_test"].includes(suite)) {
+        throw new PolicyError(`invalid_test_suite:${suite}`, 400);
+      }
+      if (suite === "kernel_test" && scope !== "staging") {
+        throw new PolicyError("kernel_test_requires_staging_scope", 400);
+      }
+      if (scope === "app" && (!appName || !APP_SLUG_RE.test(appName))) {
+        throw new PolicyError(`invalid_app_name: got "${appName ?? ""}". Pass a lowercase slug like "chronos".`, 400);
+      }
+      const res = await deps.deployer.runTests({
+        scope,
+        ...(scope === "app" && appName ? { app_name: appName } : {}),
+        suite: suite as "ts_typecheck" | "ts_test" | "go_test" | "kernel_test",
+      });
+      return redactSecrets(JSON.stringify(res)).slice(0, 16_000);
     }
     case "git_commit":
       return await gitCommitSafe(sb, scope, String(args.message ?? ""), appName);
