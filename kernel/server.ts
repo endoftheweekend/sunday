@@ -393,6 +393,9 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         const sessions = db
           .prepare("SELECT id, title, model, archived FROM sessions WHERE archived = 0 ORDER BY updated_at DESC")
           .all() as unknown as ChatSessionSummary[];
+        const archivedSessions = db
+          .prepare("SELECT id, title, model, archived FROM sessions WHERE archived = 1 ORDER BY updated_at DESC")
+          .all() as unknown as ChatSessionSummary[];
         const rawRows = db
           .prepare("SELECT seq, role, content, tool_name FROM messages WHERE session_id = ? ORDER BY seq ASC")
           .all(activeSession.id) as Array<{ seq: number; role: string; content: string; tool_name: string | null }>;
@@ -450,6 +453,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
           renderChatPage({
             username: user.username,
             sessions,
+            archivedSessions,
             activeSession,
             messages,
             approvals,
@@ -517,7 +521,7 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         return sendJson(res, 200, { ok: true, id: sessionId, title: cleanTitle });
       }
 
-      const sessionMatch = /^\/api\/sessions\/([^/]+)\/(messages|stream|stop|continue|fork|archive|attachments)$/.exec(pathname);
+      const sessionMatch = /^\/api\/sessions\/([^/]+)\/(messages|stream|stop|continue|fork|archive|unarchive|attachments)$/.exec(pathname);
       if (sessionMatch) {
         const sessionId = decodeURIComponent(sessionMatch[1]!);
         const action = sessionMatch[2]!;
@@ -543,6 +547,13 @@ export function createKernelApp(cfg: KernelConfig): KernelApp {
         if (method === "POST" && action === "archive") {
           db.prepare("UPDATE sessions SET archived = 1, updated_at = datetime('now') WHERE id = ?").run(sessionId);
           res.writeHead(303, { Location: "/chat" });
+          res.end();
+          return;
+        }
+
+        if (method === "POST" && action === "unarchive") {
+          db.prepare("UPDATE sessions SET archived = 0, updated_at = datetime('now') WHERE id = ?").run(sessionId);
+          res.writeHead(303, { Location: `/chat?session=${encodeURIComponent(sessionId)}` });
           res.end();
           return;
         }
