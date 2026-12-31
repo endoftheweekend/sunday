@@ -80,6 +80,7 @@ func (d *Deployer) Handler() http.Handler {
 	mux.Handle("POST /v1/apps/{app}/restart", d.auth(d.handleRestart))
 	mux.Handle("GET /v1/apps/{app}/logs", d.auth(d.handleLogs))
 	mux.Handle("GET /v1/stats", d.auth(d.handleStats))
+	mux.Handle("POST /v1/tests/run", d.auth(d.handleRunTests))
 	return mux
 }
 
@@ -341,6 +342,157 @@ func (d *Deployer) waitHealthy(ctx context.Context, app string) bool {
 		}
 	}
 	return false
+}
+
+func (d *Deployer) handleRunTests(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Scope   string `json:"scope"`
+		AppName string `json:"app_name"`
+		Suite   string `json:"suite"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return
+	}
+	var image string
+	var shellCmd string
+	switch req.Suite {
+	case "ts_typecheck":
+		image = "node:24-alpine"
+		shellCmd = "cp -a /src/. /work && cd /work && npm run typecheck"
+	case "ts_test":
+		image = "node:24-alpine"
+		shellCmd = "cp -a /src/. /work && cd /work && npm run build && npm test"
+	case "go_test":
+		image = "golang:1.24-alpine"
+		shellCmd = "cp -a /src/. /work && cd /work && go vet ./... && go test ./..."
+	case "kernel_test":
+		if req.Scope != "staging" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "kernel_test_requires_staging_scope"})
+			return
+		}
+		image = "node:24-alpine"
+		shellCmd = "cp -a /src/. /work && cd /work/kernel && npm run build && node --test dist/features/agent/agent.test.js dist/server.test.js"
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_test_suite"})
+		return
+	}
+
+	var targetDir string
+	switch req.Scope {
+	case "app":
+		if !validateAppSlug(req.AppName) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "invalid_or_protected_app"})
+			return
+		}
+		targetDir = filepath.Join(d.cfg.WorkspaceRoot, req.AppName)
+		absRoot, _ := filepath.Abs(d.cfg.WorkspaceRoot)
+		absTarget, _ := filepath.Abs(targetDir)
+		if !strings.HasPrefix(absTarget, absRoot+string(filepath.Separator)) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "workspace_escape_blocked"})
+			return
+		}
+	case "staging":
+		targetDir = filepath.Join(filepath.Dir(d.cfg.WorkspaceRoot), "sunday-staging")
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_scope"})
+		return
+	}
+	if _, err := os.Stat(targetDir); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workspace_not_found"})
+		return
+	}
+
+	containerName := fmt.Sprintf("sunday-test-%d", time.Now().UnixNano())
+	spec := map[string]any{
+		"Image": image,
+		"User":  "10001:10001",
+		"Cmd":   []string{"sh", "-c", shellCmd},
+		"Labels": map[string]string{
+			"managed-by": "sunday-test",
+		},
+		"Env": []string{
+			"HOME=/tmp",
+			"GOCACHE=/tmp/gocache",
+			"NPM_CONFIG_CACHE=/tmp/npmcache",
+			"CI=true",
+		},
+		"HostConfig": map[string]any{
+			"NetworkMode":    "none",
+			"CapDrop":        []string{"ALL"},
+			"SecurityOpt":    []string{"no-new-privileges:true"},
+			"Memory":         int64(512) * 1024 * 1024,
+			"NanoCpus":       int64(1_000_000_000),
+			"PidsLimit":      int64(128),
+			"Binds":          []string{targetDir + ":/src:ro"},
+			"Tmpfs":          map[string]string{"/tmp": "rw,size=128m", "/work": "rw,size=256m"},
+			"ReadonlyRootfs": true,
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	defer func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanCancel()
+		_ = d.docker.RemoveContainer(cleanCtx, containerName, true)
+	}()
+
+	start := time.Now()
+	if _, err := d.docker.CreateContainer(ctx, containerName, spec); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if err := d.docker.StartContainer(ctx, containerName); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+
+	exitCode, waitErr := d.docker.WaitContainer(ctx, containerName)
+	timedOut := ctx.Err() == context.DeadlineExceeded
+	if timedOut {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopCancel()
+		_ = d.docker.StopContainer(stopCtx, containerName, 1)
+	}
+	logCtx, logCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer logCancel()
+	out, _ := d.docker.Logs(logCtx, containerName, 2000)
+	const maxOut = 16000
+	truncated := false
+	if len(out) > maxOut {
+		out = out[len(out)-maxOut:]
+		truncated = true
+	}
+	durationMs := time.Since(start).Milliseconds()
+	if timedOut {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":          false,
+			"timed_out":   true,
+			"exit_code":   -1,
+			"duration_ms": durationMs,
+			"output":      out,
+			"truncated":   truncated,
+		})
+		return
+	}
+	if waitErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"ok":          false,
+			"error":       waitErr.Error(),
+			"duration_ms": durationMs,
+			"output":      out,
+			"truncated":   truncated,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          exitCode == 0,
+		"exit_code":   exitCode,
+		"duration_ms": durationMs,
+		"output":      out,
+		"truncated":   truncated,
+	})
 }
 
 func (d *Deployer) handleStop(w http.ResponseWriter, r *http.Request) {

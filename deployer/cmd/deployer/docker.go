@@ -296,6 +296,20 @@ func (d *DockerClient) Logs(ctx context.Context, name string, tail int) (string,
 	return stripDockerLogFrames(body), nil
 }
 
+func (d *DockerClient) WaitContainer(ctx context.Context, name string) (int, error) {
+	var out struct {
+		StatusCode int `json:"StatusCode"`
+	}
+	code, body, err := d.doJSON(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/wait", nil, &out)
+	if err != nil {
+		return -1, err
+	}
+	if code >= 300 {
+		return -1, fmt.Errorf("wait failed (%d): %s", code, string(body))
+	}
+	return out.StatusCode, nil
+}
+
 func stripDockerLogFrames(raw []byte) string {
 	if len(raw) < 8 {
 		return string(raw)
