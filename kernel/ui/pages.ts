@@ -174,6 +174,7 @@ export interface PendingApprovalRow {
 export function renderChatPage(opts: {
   username: string;
   sessions: ChatSessionSummary[];
+  archivedSessions?: ChatSessionSummary[];
   activeSession: ChatSessionSummary;
   messages: ChatMessageRow[];
   approvals: PendingApprovalRow[];
@@ -198,7 +199,8 @@ export function renderChatPage(opts: {
     sessionId: sid,
     username: opts.username,
     model: opts.activeSession.model,
-    sessions: opts.sessions.map((s) => ({ id: s.id, title: s.title })),
+    sessions: opts.sessions.map((s) => ({ id: s.id, title: s.title, archived: 0 })),
+    archivedSessions: (opts.archivedSessions ?? []).map((s) => ({ id: s.id, title: s.title, archived: 1 })),
     messages: opts.messages,
     approvals: opts.approvals,
     lastSeq: opts.lastSeq ?? 0,
@@ -253,8 +255,18 @@ export function renderChatPage(opts: {
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
               </button>
             </div>
+            <label class="mt-2 inline-flex h-9 w-full cursor-pointer items-center justify-between rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-3 text-xs text-[var(--muted)] transition hover:border-[var(--border-strong)]">
+              <span class="inline-flex items-center gap-2">
+                <input type="checkbox" class="accent-[var(--accent)]" x-model="showArchived" @change="saveShowArchived()">
+                <span>Show archived</span>
+              </span>
+              <span class="rounded-full bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]" x-text="archivedSessions.length"></span>
+            </label>
           </div>
           <div class="flex-1 space-y-1 overflow-y-auto px-2 pb-4">
+            <template x-if="!sessionQuery.trim() && showArchived && filteredSessions.length === 0">
+              <div class="px-3 py-4 text-center text-xs text-[var(--muted)]">No archived sessions</div>
+            </template>
             <template x-if="sessionQuery.trim() && filteredSessions.length === 0">
               <div class="px-3 py-4 text-center text-xs text-[var(--muted)]">No matching sessions</div>
             </template>
@@ -271,8 +283,11 @@ export function renderChatPage(opts: {
                 <template x-if="renamingId !== s.id">
                   <a :href="'/chat?session=' + encodeURIComponent(s.id)"
                     @dblclick.prevent="startRename(s)"
-                    class="min-w-0 flex-1 truncate px-1 py-1 text-[13px] font-medium text-inherit no-underline"
-                    x-text="s.title" :title="s.title"></a>
+                    class="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-1 text-[13px] font-medium text-inherit no-underline"
+                    :title="s.title">
+                    <span class="min-w-0 truncate" x-text="s.title"></span>
+                    <span x-show="s.archived" x-cloak class="shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-normal text-[var(--muted)]">Archived</span>
+                  </a>
                 </template>
                 <div class="flex shrink-0 items-center gap-0.5 opacity-100 transition lg:opacity-0 lg:group-hover:opacity-100" x-show="renamingId !== s.id">
                   <button type="button" @click="startRename(s)" title="Rename"
@@ -285,12 +300,22 @@ export function renderChatPage(opts: {
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg>
                     </button>
                   </form>
-                  <form method="post" :action="'/api/sessions/' + encodeURIComponent(s.id) + '/archive'" class="m-0">
-                    <button type="submit" title="Archive"
-                      class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]">
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-                    </button>
-                  </form>
+                  <template x-if="!s.archived">
+                    <form method="post" :action="'/api/sessions/' + encodeURIComponent(s.id) + '/archive'" class="m-0">
+                      <button type="submit" title="Archive"
+                        class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                      </button>
+                    </form>
+                  </template>
+                  <template x-if="s.archived">
+                    <form method="post" :action="'/api/sessions/' + encodeURIComponent(s.id) + '/unarchive'" class="m-0">
+                      <button type="submit" title="Unarchive"
+                        class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--ok-soft)] hover:text-[var(--ok)]">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 12 2-2 4-4"/><path d="M5 10h11a4 4 0 1 1 0 8h-1"/></svg>
+                      </button>
+                    </form>
+                  </template>
                 </div>
               </div>
             </template>
@@ -519,6 +544,10 @@ export function renderChatPage(opts: {
         return {
           sessionId: boot.sessionId || "",
           sessions: boot.sessions || [],
+          archivedSessions: boot.archivedSessions || [],
+          showArchived: (() => {
+            try { return localStorage.getItem("sunday.showArchived") === "true"; } catch { return false; }
+          })(),
           sessionQuery: "",
           drawerOpen: false,
           renamingId: "",
@@ -587,9 +616,13 @@ export function renderChatPage(opts: {
             return "bg-[var(--muted)]";
           },
           get filteredSessions() {
+            const list = this.showArchived ? this.archivedSessions : this.sessions;
             const q = this.sessionQuery.trim().toLowerCase();
-            if (!q) return this.sessions;
-            return this.sessions.filter((s) => String(s.title || "").toLowerCase().includes(q));
+            if (!q) return list;
+            return list.filter((s) => String(s.title || "").toLowerCase().includes(q));
+          },
+          saveShowArchived() {
+            try { localStorage.setItem("sunday.showArchived", this.showArchived ? "true" : "false"); } catch {}
           },
           get filteredModels() {
             const q = this.modelQuery.trim().toLowerCase();

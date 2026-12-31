@@ -257,6 +257,24 @@ test("app stop/restart updates registry status and GET / reconciles live deploye
     assert.equal(homeRes.status, 200);
     const homeHtml = await homeRes.text();
     assert.match(homeHtml, /stopped/);
+
+    // 4. Archive and unarchive session reflected in /chat bootstrap data
+    const createSess = await fetch(`${base}/api/sessions`, { method: "POST", headers: { cookie }, redirect: "manual" });
+    assert.equal(createSess.status, 303);
+    const loc = createSess.headers.get("location") ?? "";
+    const sid = new URL(loc, base).searchParams.get("session") ?? "";
+    assert.ok(sid);
+
+    const archRes = await fetch(`${base}/api/sessions/${encodeURIComponent(sid)}/archive`, { method: "POST", headers: { cookie }, redirect: "manual" });
+    assert.equal(archRes.status, 303);
+    const chatAfterArch = await (await fetch(`${base}/chat`, { headers: { cookie } })).text();
+    assert.match(chatAfterArch, /"archivedSessions":\[\{"id":"[^"]+","title":"New Session","archived":1\}\]/);
+    assert.match(chatAfterArch, /Show archived/);
+
+    const unarchRes = await fetch(`${base}/api/sessions/${encodeURIComponent(sid)}/unarchive`, { method: "POST", headers: { cookie }, redirect: "manual" });
+    assert.equal(unarchRes.status, 303);
+    const chatAfterUnarch = await (await fetch(`${base}/chat`, { headers: { cookie } })).text();
+    assert.match(chatAfterUnarch, /"archivedSessions":\[\]/);
   } finally {
     await app.close();
     await new Promise<void>((resolve) => fakeDeployer.close(() => resolve()));
