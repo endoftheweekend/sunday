@@ -458,10 +458,10 @@ func (d *Deployer) handleRunTests(w http.ResponseWriter, r *http.Request) {
 		"NetworkMode":    "none",
 		"CapDrop":        []string{"ALL"},
 		"SecurityOpt":    []string{"no-new-privileges:true"},
-		"Memory":         int64(512) * 1024 * 1024,
+		"Memory":         int64(1024) * 1024 * 1024,
 		"NanoCpus":       int64(1_000_000_000),
 		"PidsLimit":      int64(128),
-		"Tmpfs":          map[string]string{"/tmp": "rw,size=128m", "/work": "rw,size=256m"},
+		"Tmpfs":          map[string]string{"/tmp": "rw,exec,size=512m", "/work": "rw,exec,size=256m"},
 		"ReadonlyRootfs": true,
 	}
 	if len(binds) > 0 {
